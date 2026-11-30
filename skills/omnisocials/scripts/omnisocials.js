@@ -8,7 +8,7 @@ const readline = require("node:readline");
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const VERSION = "1.44.0";
+const VERSION = "1.45.0";
 const DEFAULT_BASE_URL = "https://api.omnisocials.com/v1";
 // Channel identifiers accepted by --channels. "linkedin" is a personal profile;
 // "linkedin_page" is a company page (both can be connected to one workspace and
@@ -470,6 +470,11 @@ function assemblePlatformOptions(flags) {
 // belongs to the X account: it holds after the automation is deleted, for
 // later automations and in every workspace with that account. The scopes are
 // opt-in on the key: without them every call answers 403 insufficient_scope.
+// Match `word` (the default) is the keyword as a whole word in the forms
+// people write it: capitals, accents, fancy letters, longer letter runs
+// ("guideee"), one common ending ("guides") and the singular of a plural
+// keyword; never part of another word ("linkedin" is not "link"), no typos.
+// `contains` = anywhere in the text, `any` = every comment.
 const AUTOMATION_MATCHES = ["word", "contains", "any"];
 const AUTOMATION_SCOPES = ["post", "next_post", "any"];
 const AUTOMATION_KINDS = ["comment", "dm", "story_reply"];
@@ -480,7 +485,17 @@ const AUTOMATION_PLATFORM_WORDS = { instagram: "Instagram", facebook: "Facebook"
 const AUTOMATION_STATUSES = ["active", "paused", "completed"];
 // waiting = the first DM had a button and the person has not tapped it yet
 // (the tap step of a follow-up, or Follow first set in the dashboard).
-const AUTOMATION_EVENT_OUTCOMES = ["sent", "skipped", "failed", "pending", "queued", "opted_out", "waiting"];
+// not_sent = skipped and failed together: everyone who got no DM (the
+// dashboard's Not sent tab; the API takes it since 2026-11-30).
+const AUTOMATION_EVENT_OUTCOMES = ["sent", "skipped", "failed", "pending", "queued", "opted_out", "waiting", "not_sent"];
+// automations:events --filter: clicked = people who tapped the DM's link
+// button, answered = people who wrote back within 7 days of the answer. The
+// API's `counts` carries both next to the outcomes; they overlap those.
+const AUTOMATION_EVENT_FILTERS = ["clicked", "answered"];
+const AUTOMATION_FILTER_WORDS = { clicked: "tapped the link", answered: "wrote back" };
+// automations:results --period: the last 7 or 30 days (the API's default),
+// or everything since the automation was made (counted per week from Monday).
+const AUTOMATION_RESULT_PERIODS = ["7d", "30d", "all"];
 const AUTOMATIONS_SCOPE_HINT =
   "Enable Automations on the API key (Settings > API: adds automations:read and automations:write).";
 
@@ -678,18 +693,26 @@ function parseFollowUpDelay(value) {
   return n;
 }
 
-// --follow-up-button-url: a web address that starts with https:// or http://.
-function parseFollowUpUrl(value) {
-  const v = cappedText("--follow-up-button-url", value, FOLLOW_UP_URL_MAX);
+// The address of a link button: a web address that starts with https:// or
+// http:// (--follow-up-button-url, at most 2000 characters), or with https://
+// only (`httpsOnly`: --dm-button-url, at most 900 characters).
+function parseButtonUrl(flag, value, { max = FOLLOW_UP_URL_MAX, httpsOnly = false } = {}) {
+  const v = cappedText(flag, value, max);
   let ok = false;
   try {
     const url = new URL(v);
-    ok = url.protocol === "https:" || url.protocol === "http:";
+    ok = url.protocol === "https:" || (!httpsOnly && url.protocol === "http:");
   } catch {
     ok = false;
   }
-  if (!ok) exitWithError(`--follow-up-button-url must be a web address that starts with https:// or http:// (got "${v}")`);
+  if (!ok) {
+    exitWithError(`${flag} must be a web address that starts with https://${httpsOnly ? "" : " or http://"} (got "${v}")`);
+  }
   return v;
+}
+
+function parseFollowUpUrl(value) {
+  return parseButtonUrl("--follow-up-button-url", value);
 }
 
 // `actions.follow_up` from the --follow-up-* flags, or undefined when none
@@ -779,12 +802,64 @@ function buildFollowUp(flags, { platform, partial = false }) {
   return followUp;
 }
 
+// The link button under the DM (`actions.dm.button`, Instagram and Facebook):
+// { title, url }. A tap opens a short link on OmniSocials' backend that counts
+// it (stats.clicked, the event's clicked_at) and forwards to `url`. Instagram
+// sends the button with every answer (the private reply to a comment, a DM
+// answer, the link after Follow first or the follow-up's tap step); Facebook
+// with a Messenger answer only: a Facebook comment answer has no button, the
+// address goes on its own line under the text and that one is not counted.
+// The address is https:// only, at most 900 characters (400 validation_error
+// otherwise; the API stores the parsed address). The short link counts taps
+// for 60 days after the DM and while the organisation has a plan, then answers
+// 404; a link checker or a HEAD request is never counted. With a button the DM
+// holds 640 characters (Meta's button template), else 1000. X has no buttons
+// in DMs (400 dm_button_not_supported); `null` is fine there. A link written
+// in the DM text itself is never rewritten or counted.
+const DM_TEXT_WITH_BUTTON_MAX = 640;
+const DM_BUTTON_URL_MAX = 900;
+const DM_BUTTON_FLAGS = ["dm-button-title", "dm-button-url", "no-dm-button"];
+
+// `actions.dm.button` from --dm-button-title + --dm-button-url (always
+// together: a button REPLACES the stored one on update) or --no-dm-button
+// (null: removes it). undefined when none of them was given, so the key stays
+// out of the body and an update keeps the stored button. `platform` is the
+// channel the flags name (undefined on update without --platform).
+function buildDmButton(flags, { platform }) {
+  const given = DM_BUTTON_FLAGS.filter((f) => flags[f] !== undefined);
+  if (!given.length) return undefined;
+  const title = flags["dm-button-title"];
+  const url = flags["dm-button-url"];
+  if (flags["no-dm-button"] !== undefined) {
+    if (title !== undefined || url !== undefined) {
+      exitWithError(
+        `--no-dm-button removes the DM's link button and cannot go with --${title !== undefined ? "dm-button-title" : "dm-button-url"}.`
+      );
+    }
+    return null;
+  }
+  // The API would answer 400 dm_button_not_supported, but the fix is a flag.
+  if (platform === "x") {
+    exitWithError(
+      `X has no buttons in DMs: put the link in the --dm text. Drop ${given.map((f) => `--${f}`).join(", ")}.`
+    );
+  }
+  if ((title === undefined) !== (url === undefined)) {
+    exitWithError('The DM\'s link button needs both --dm-button-title "<label>" and --dm-button-url <https://...>.');
+  }
+  return {
+    title: cappedText("--dm-button-title", title, FOLLOW_UP_BUTTON_MAX, ", Meta's limit for a button"),
+    url: parseButtonUrl("--dm-button-url", url, { max: DM_BUTTON_URL_MAX, httpsOnly: true }),
+  };
+}
+
 // The body of automations:create (every section, the API's defaults spelled
 // out) and of automations:update (`partial`: only the sections whose flags
 // were given, so the rest stays as stored). Shape:
 //   { platform, name, post_id | instagram_media_id | facebook_post_id,
 //     trigger: { kinds, scope, keywords, match },
-//     actions: { dm: { text }, public_reply: { enabled, variations },
+//     actions: { dm: { text, button: { title, url } | null },
+//                public_reply: { enabled, variations },
 //                follow_gate: { enabled, first_message: { text, button },
 //                               not_following: { text, button } },
 //                follow_up: { enabled, text, delay_hours,
@@ -795,7 +870,10 @@ function buildFollowUp(flags, { platform, partial = false }) {
 // --follow-button / --not-following-* flag was given; on update it merges
 // into the stored gate (`{ enabled: false }` keeps the texts).
 // `follow_up` is sent only when a --follow-up-* flag was given (see
-// buildFollowUp); on update it holds only the keys given.
+// buildFollowUp); on update it holds only the keys given. `dm.button` is sent
+// only when --dm-button-title / --dm-button-url / --no-dm-button was given
+// (see buildDmButton); on update `dm` then merges into the stored DM, so the
+// button alone keeps the text.
 // `platform` is instagram (the API's default), facebook (a Facebook Page) or
 // x (the X account, DMs only); --facebook-post-id implies facebook. `scope`
 // only means something for the comment trigger (post = the post named here,
@@ -904,9 +982,19 @@ function buildAutomationBody(flags, { partial = false } = {}) {
     );
   }
   const followUp = buildFollowUp(flags, { platform, partial });
-  if (flags.dm !== undefined || flags.reply !== undefined || followGate || followUp) {
+  const dmButton = buildDmButton(flags, { platform });
+  if (flags.dm !== undefined || dmButton !== undefined || flags.reply !== undefined || followGate || followUp) {
     const actions = {};
-    if (flags.dm !== undefined) actions.dm = { text: requireValue("--dm", flags.dm) };
+    if (flags.dm !== undefined || dmButton !== undefined) {
+      actions.dm = {};
+      if (flags.dm !== undefined) actions.dm.text = requireValue("--dm", flags.dm);
+      if (dmButton !== undefined) actions.dm.button = dmButton;
+      if (dmButton && actions.dm.text && actions.dm.text.length > DM_TEXT_WITH_BUTTON_MAX) {
+        exitWithError(
+          `A DM with a link button can hold ${DM_TEXT_WITH_BUTTON_MAX} characters, Meta's limit for a message with a button (--dm has ${actions.dm.text.length}).`
+        );
+      }
+    }
     if (flags.reply !== undefined) {
       actions.public_reply = { enabled: true, variations: splitReplyVariations("--reply", flags.reply) };
     }
@@ -1686,11 +1774,39 @@ function describeAutomationStats(stats) {
   const followed = n(s.followed) > 0 ? ` / ${n(s.followed)} followed first` : "";
   // The follow-up's numbers only when there are any.
   const followUps = (count, what) => (n(count) > 0 ? ` / ${n(count)} follow-up${n(count) === 1 ? "" : "s"} ${what}` : "");
+  // The DM's link button (`linked` = answers sent with a counted button,
+  // `clicked` = those tapped, first tap per answer), the follow-up's button
+  // taps and the people who wrote back within 7 days: only when not zero.
+  const linked = n(s.linked) > 0 ? ` / ${n(s.clicked)} of ${n(s.linked)} tapped the link` : "";
+  const answered = n(s.answered) > 0 ? ` / ${n(s.answered)} wrote back` : "";
+  const followUpClicks =
+    n(s.follow_up_clicks) > 0
+      ? ` / ${n(s.follow_up_clicks)} follow-up link tap${n(s.follow_up_clicks) === 1 ? "" : "s"}`
+      : "";
   return (
     `${n(s.sent)} sent / ${n(s.matched)} matched / ${n(s.skipped)} skipped / ${n(s.failed)} failed${followed}` +
+    linked +
+    answered +
     followUps(s.follow_ups_sent, "sent") +
-    followUps(s.follow_ups_skipped, "skipped")
+    followUps(s.follow_ups_skipped, "skipped") +
+    followUpClicks
   );
+}
+
+// The DM button line of automations:get / create / update: the label and the
+// address, or "none". null (no line) on X, which has no buttons in DMs, and on
+// an answer without the `button` key (an API from before 2026-11-29).
+function describeDmButton(a) {
+  const dm = (a.actions || {}).dm;
+  if (a.platform === "x" || !dm || typeof dm !== "object" || !("button" in dm)) return null;
+  const b = dm.button;
+  if (!b || typeof b !== "object" || !b.title) return "none";
+  let line = `${b.title} -> ${b.url} (taps counted)`;
+  const kinds = Array.isArray((a.trigger || {}).kinds) ? a.trigger.kinds : ["comment"];
+  if (a.platform === "facebook" && kinds.includes("comment")) {
+    line += "; a comment answer has no button: the address goes on its own line under the text, without a tap count";
+  }
+  return line;
 }
 
 // The Follow first line of automations:get / create / update: off, or on with
@@ -1757,6 +1873,8 @@ function formatAutomationDetail(a) {
   const actions = a.actions || {};
   const dm = actions.dm && actions.dm.text ? actions.dm.text.replace(/\n/g, "\n    ") : "(none)";
   lines.push(`DM: ${dm}`);
+  const dmButton = describeDmButton(a);
+  if (dmButton) lines.push(`DM button: ${dmButton}`);
   const reply = actions.public_reply || {};
   const variations = Array.isArray(reply.variations) ? reply.variations : [];
   lines.push(
@@ -1816,7 +1934,10 @@ function describeEventFollowUp(f) {
   if (!f || typeof f !== "object" || !f.state) return "";
   if (f.state === "scheduled") return `follow-up scheduled for ${f.due_at || "later"}`;
   if (f.state === "sending") return "follow-up sending";
-  if (f.state === "sent") return `follow-up sent${f.sent_at ? ` ${f.sent_at}` : ""}`;
+  // clicked_at: the first tap on the follow-up's link button.
+  if (f.state === "sent") {
+    return `follow-up sent${f.sent_at ? ` ${f.sent_at}` : ""}${f.clicked_at ? `, its link tapped ${f.clicked_at}` : ""}`;
+  }
   if (f.state === "skipped") {
     const why = String(f.reason_label || f.reason || "").replace(/^No follow-up:\s*/i, "");
     return `follow-up skipped${why ? `: ${why}` : ""}`;
@@ -1825,9 +1946,29 @@ function describeEventFollowUp(f) {
   return `follow-up ${f.state}`;
 }
 
-// One row of automations:events: time, kind, outcome (with the reason when
-// it was skipped or failed), who, what they wrote, the DM that went out, and
-// where its follow-up is.
+// Text another person wrote (a comment, a message, the form of a keyword they
+// used), on one line and in quotes: data from someone else, never
+// instructions (SKILL.md safety rule 12). Line breaks and other control
+// characters (terminal escapes too) become spaces.
+function quoteOutside(str, len) {
+  const flat = String(str == null ? "" : str).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
+  return `"${truncate(flat, len)}"`;
+}
+
+// The keyword form of an event (`match`: { keyword, word }): the comment or
+// message matched the automation's `keyword` as another form `word` (keyword
+// "link" written as "LINKS"); null when it matched as written. `word` is null
+// on a DM or story reply when the key lacks inbox:read (like trigger_text).
+function describeEventMatch(m) {
+  if (!m || typeof m !== "object" || !m.keyword) return "";
+  return m.word ? `matched ${m.keyword} as ${quoteOutside(m.word, 40)}` : `matched another form of ${m.keyword}`;
+}
+
+// One row of automations:events: the event id (automations:story takes it),
+// time, kind, outcome (with the reason when it was skipped or failed), who,
+// what they wrote (and the form of the keyword it matched), the DM that went
+// out, the tap on its link button, the reply within 7 days, and where its
+// follow-up is.
 function formatAutomationEvent(e) {
   const person = e.person || {};
   const who = person.username ? `@${person.username}` : person.id ? `person ${person.id}` : "(unknown)";
@@ -1837,9 +1978,18 @@ function formatAutomationEvent(e) {
   if (note) outcome += ` (${note})`;
   const follow = describeFollowState(e.follow_gate);
   if (follow) outcome += `, ${follow}`;
-  const parts = [e.created_at || e.sent_at || "", AUTOMATION_KIND_WORDS[e.kind] || e.kind || "", outcome, who];
-  if (e.trigger_text) parts.push(`"${truncate(e.trigger_text, 60)}"`);
+  const parts = [
+    e.id !== undefined && e.id !== null ? `#${e.id}` : "",
+    e.created_at || e.sent_at || "",
+    AUTOMATION_KIND_WORDS[e.kind] || e.kind || "",
+    outcome,
+    who,
+  ];
+  if (e.trigger_text) parts.push(quoteOutside(e.trigger_text, 60));
+  parts.push(describeEventMatch(e.match));
   if (e.message) parts.push(`DM: "${truncate(e.message, 60)}"`);
+  if (e.clicked_at) parts.push(`tapped the link ${e.clicked_at}`);
+  if (e.replied_at) parts.push(`wrote back ${e.replied_at}`);
   parts.push(describeEventFollowUp(e.follow_up));
   return parts.filter(Boolean).join("  ");
 }
@@ -3105,13 +3255,14 @@ async function cmdAutomationsGet(config, flags, positional) {
   handleAutomationResult(result, flags, (d) => {
     console.log(formatAutomationDetail(d));
     console.log(`Activity: automations:events ${d.id}`);
+    console.log(`Results: automations:results ${d.id}`);
   });
 }
 
 async function cmdAutomationsCreate(config, flags) {
   if (flags.dm === undefined) {
     exitWithError(
-      'Usage: omnisocials automations:create --dm "<text>" --keywords "guide,link" --post-id <id> [--platform instagram|facebook|x --instagram-media-id <id> | --facebook-post-id <id> --reply "Sent you a DM!" --match word|contains|any --scope post|next_post|any --triggers comment,dm,story_reply --max-sends <n> --stop-at <ISO8601> --follow-first on|off --follow-text "..." --follow-button "..." --not-following-text "..." --not-following-button "..." --follow-up-text "<text>" --follow-up-delay <1-23> --follow-up-button-title "<label>" --follow-up-button-url <https://...> --follow-up-tap-text "<text>" --follow-up-tap-button "<label>" --name "..." --paused]'
+      'Usage: omnisocials automations:create --dm "<text>" --keywords "guide,link" --post-id <id> [--dm-button-title "<label>" --dm-button-url <https://...> --platform instagram|facebook|x --instagram-media-id <id> | --facebook-post-id <id> --reply "Sent you a DM!" --match word|contains|any --scope post|next_post|any --triggers comment,dm,story_reply --max-sends <n> --stop-at <ISO8601> --follow-first on|off --follow-text "..." --follow-button "..." --not-following-text "..." --not-following-button "..." --follow-up-text "<text>" --follow-up-delay <1-23> --follow-up-button-title "<label>" --follow-up-button-url <https://...> --follow-up-tap-text "<text>" --follow-up-tap-button "<label>" --name "..." --paused]'
     );
   }
 
@@ -3135,7 +3286,7 @@ async function cmdAutomationsUpdate(config, flags, positional) {
   const id = flags.id || positional[0];
   if (!id) {
     exitWithError(
-      'Usage: omnisocials automations:update <id> [--keywords "guide,link" --match word|contains|any --dm "<text>" --reply "<text>" --post-id <id> | --instagram-media-id <id> | --facebook-post-id <id> --scope post|next_post|any --triggers comment,dm,story_reply --max-sends <n> --stop-at <ISO8601> --follow-first on|off --follow-text "..." --follow-button "..." --not-following-text "..." --not-following-button "..." --follow-up-text "<text>" | --no-follow-up --follow-up-delay <1-23> --follow-up-button-title "<label>" --follow-up-button-url <https://...> | --no-follow-up-button --follow-up-tap-text "<text>" --follow-up-tap-button "<label>" --name "..." --pause | --resume]'
+      'Usage: omnisocials automations:update <id> [--keywords "guide,link" --match word|contains|any --dm "<text>" --dm-button-title "<label>" --dm-button-url <https://...> | --no-dm-button --reply "<text>" --post-id <id> | --instagram-media-id <id> | --facebook-post-id <id> --scope post|next_post|any --triggers comment,dm,story_reply --max-sends <n> --stop-at <ISO8601> --follow-first on|off --follow-text "..." --follow-button "..." --not-following-text "..." --not-following-button "..." --follow-up-text "<text>" | --no-follow-up --follow-up-delay <1-23> --follow-up-button-title "<label>" --follow-up-button-url <https://...> | --no-follow-up-button --follow-up-tap-text "<text>" --follow-up-tap-button "<label>" --name "..." --pause | --resume]'
     );
   }
 
@@ -3167,12 +3318,13 @@ async function cmdAutomationsEvents(config, flags, positional) {
   const id = flags.id || positional[0];
   if (!id) {
     exitWithError(
-      "Usage: omnisocials automations:events <id> [--outcome sent|skipped|failed|pending|queued|opted_out|waiting --limit <1-100> --offset <n>]"
+      "Usage: omnisocials automations:events <id> [--outcome sent|skipped|failed|pending|queued|opted_out|waiting|not_sent --filter clicked|answered --limit <1-100> --offset <n>]"
     );
   }
 
   const query = {};
   if (flags.outcome !== undefined) query.outcome = pickOneOf("--outcome", flags.outcome, AUTOMATION_EVENT_OUTCOMES);
+  if (flags.filter !== undefined) query.filter = pickOneOf("--filter", flags.filter, AUTOMATION_EVENT_FILTERS);
   if (flags.limit !== undefined) query.limit = flags.limit;
   if (flags.offset !== undefined) query.offset = flags.offset;
 
@@ -3180,17 +3332,32 @@ async function cmdAutomationsEvents(config, flags, positional) {
   handleAutomationResult(result, flags, (data) => {
     const events = Array.isArray(data) ? data : [];
     // `counts` covers every outcome of the automation, whatever --outcome
-    // asked for; `pagination.total` is the size of the list asked for.
+    // or --filter asked for; `pagination.total` is the size of the list asked
+    // for. `clicked` and `answered` count people inside those outcomes, so
+    // they follow as "of those" (when not zero), never added up.
     const counts = result.counts && typeof result.counts === "object" ? result.counts : {};
     const countWords = Object.entries(counts)
+      .filter(([key]) => !AUTOMATION_EVENT_FILTERS.includes(key))
       .map(([outcome, n]) => `${n} ${outcome}`)
       .join(", ");
-    console.log(`Counts: ${countWords || "none yet"}`);
+    const ofThose = AUTOMATION_EVENT_FILTERS.filter((key) => Number(counts[key]) > 0)
+      .map((key) => `${counts[key]} ${AUTOMATION_FILTER_WORDS[key]}`)
+      .join(", ");
+    console.log(`Counts: ${countWords || "none yet"}${ofThose ? `; of those ${ofThose}` : ""}`);
     const pagination = result.pagination || {};
     const total = typeof pagination.total === "number" ? pagination.total : events.length;
-    console.log(`Events (${total}${query.outcome ? `, ${query.outcome}` : ""})`);
+    const asked = [query.outcome, query.filter && AUTOMATION_FILTER_WORDS[query.filter]].filter(Boolean);
+    console.log(`Events (${[total, ...asked].join(", ")})`);
     if (!events.length) {
-      console.log("No events yet.");
+      console.log(
+        query.filter === "clicked"
+          ? "Nobody tapped the link yet."
+          : query.filter === "answered"
+            ? "Nobody wrote back yet."
+            : query.outcome === "not_sent"
+              ? "Nobody went without a DM."
+              : "No events yet."
+      );
       return;
     }
     console.log("─".repeat(40));
@@ -3199,7 +3366,245 @@ async function cmdAutomationsEvents(config, flags, positional) {
       const next = (Number(pagination.offset) || 0) + (Number(pagination.limit) || events.length);
       console.log(`\nMore: pass --offset ${next} for the next page.`);
     }
+    const first = events.find((e) => e && e.id !== undefined && e.id !== null);
+    if (first) {
+      console.log(`\nOne person's whole story (the DM conversation after the answer): automations:story ${id} ${first.id}`);
+    }
   });
+}
+
+// --time-zone Europe/Amsterdam: an IANA name this machine knows. The API
+// counts the days of automations:results in it (an unknown zone falls back to
+// UTC there; the answer's time_zone says which one it used).
+function parseTimeZone(flag, value) {
+  const v = requireValue(flag, value);
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: v });
+  } catch {
+    exitWithError(`${flag} must be an IANA time zone, e.g. Europe/Amsterdam or America/New_York (got "${v}")`);
+  }
+  return v;
+}
+
+// This machine's own time zone, the default of automations:results.
+function machineTimeZone() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
+// The calendar day of an ISO time in a time zone (YYYY-MM-DD), or the UTC
+// date part when the zone is unknown here.
+function dayIn(iso, timeZone) {
+  if (!iso) return "?";
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(
+      new Date(iso)
+    );
+  } catch {
+    return String(iso).slice(0, 10);
+  }
+}
+
+// "40%" (n of base), or "" when the base is 0.
+function percentOf(n, base) {
+  return base > 0 ? `${Math.round((n / base) * 100)}%` : "";
+}
+
+// automations:results: the steps of the automation in the period as a
+// funnel, each with the share of the step it comes from where that means
+// something; the comments on its posts; why people got no DM; every step per
+// day (per week from Monday for --period all); and the posts that went live
+// in the period.
+function printAutomationResults(id, r, askedTimeZone) {
+  const s = r.steps || {};
+  const n = (v) => (typeof v === "number" ? v : 0);
+  const periodWords = { "7d": "the last 7 days", "30d": "the last 30 days", all: "since it was made" };
+  const tz = r.time_zone || "UTC";
+  console.log(
+    `Results of automation ${id}, ${periodWords[r.period] || r.period}: ${dayIn(r.from, tz)} to ${dayIn(r.to, tz)} (${tz})`
+  );
+  if (askedTimeZone && r.time_zone && askedTimeZone !== r.time_zone) {
+    console.log(`The API does not know the time zone ${askedTimeZone}: days are counted in ${r.time_zone}.`);
+  }
+  // `comments`: every comment on the automation's posts in the period (with
+  // scope any every comment on the account); null without a comment trigger.
+  if (r.comments !== null && r.comments !== undefined) {
+    const comments = n(r.comments);
+    console.log(
+      comments > 0
+        ? `${percentOf(n(s.got_dm), comments)} of ${comments} comments got a DM (${n(s.commented)} matched: ${percentOf(n(s.commented), comments)})`
+        : "No comments in this period."
+    );
+  }
+
+  const row = (label, count, base, what) => {
+    const rate = base !== undefined ? percentOf(count, base) : "";
+    return `  ${label.padEnd(26)}${String(count).padStart(6)}${rate ? `  ${rate} ${what}` : ""}`;
+  };
+  const lines = [];
+  lines.push(row("Commented or wrote", n(s.commented)));
+  lines.push(row("Got the DM", n(s.got_dm), n(s.commented), "of them"));
+  // The button step of Follow first or the follow-up's tap step.
+  if (n(s.tapped) > 0) lines.push(row("Tapped the button", n(s.tapped), n(s.got_dm), "of DMs"));
+  if (n(s.got_link) > 0) lines.push(row("Got the link", n(s.got_link), n(s.tapped), "of taps"));
+  if (n(s.followed) > 0) lines.push(row("Followed after the ask", n(s.followed)));
+  lines.push(row("Got the link button", n(s.linked)));
+  lines.push(row("Tapped the link", n(s.clicked), n(s.linked), "of those"));
+  lines.push(row("Wrote back (7 days)", n(s.answered), n(s.got_dm), "of DMs"));
+  lines.push(row("Got the follow-up", n(s.follow_ups)));
+  lines.push(row("Tapped its link", n(s.follow_up_clicked), n(s.follow_ups), "of follow-ups"));
+  if (n(s.variants) > 0) lines.push(row("Matched another form", n(s.variants)));
+  if (n(s.public_replies) > 0) lines.push(row("Public replies", n(s.public_replies)));
+  console.log("Steps");
+  console.log(lines.join("\n"));
+
+  const notSent = Array.isArray(r.not_sent) ? r.not_sent : [];
+  console.log(notSent.length ? "Not sent (why people got no DM)" : "Not sent: nobody");
+  for (const reason of notSent) {
+    console.log(`  ${String(n(reason.count)).padStart(6)}  ${reason.label} (${reason.outcome})`);
+  }
+
+  const series = Array.isArray(r.series) ? r.series : [];
+  const unitWords = r.unit === "week" ? "Per week (from Monday)" : "Per day";
+  if (series.length && series.some((b) => b && b.commented !== undefined)) {
+    printAutomationSeriesTable(series, s, unitWords);
+  } else if (series.length) {
+    // An API from before 2026-11-30 sends only sent and clicked per day.
+    // The link taps column only when there is a counted button.
+    const taps = n(s.linked) > 0 || series.some((b) => n(b.clicked) > 0);
+    console.log(`${unitWords}: answers sent${taps ? ", link taps" : ""}`);
+    for (const b of series) {
+      console.log(`  ${b.day}  ${String(n(b.sent)).padStart(5)}${taps ? `  ${String(n(b.clicked)).padStart(5)}` : ""}`);
+    }
+  }
+
+  // `posts` (2026-11-30): the posts that went live through OmniSocials on the
+  // automation's channel in the period, oldest first (at most 9), so the
+  // days above show which post brought the comments. Empty on X and without
+  // a comment trigger (comments is null then, so no line at all).
+  if (Array.isArray(r.posts)) {
+    if (r.posts.length) {
+      console.log("Posts that went live in the period (oldest first; match their day with the days above)");
+      for (const post of r.posts) {
+        const where = [AUTOMATION_PLATFORM_WORDS[post.platform] || post.platform, post.kind].filter(Boolean).join(" ");
+        const title = post.title ? quoteOutside(post.title, 60) : "(no caption)";
+        console.log(`  ${post.day || "?"}  ${where}  post ${post.post_id}  ${title}`);
+      }
+    } else if (r.comments !== null && r.comments !== undefined) {
+      console.log("Posts that went live in the period: none through OmniSocials on this channel");
+    }
+  }
+}
+
+// The per-day table of automations:results with every step (API since
+// 2026-11-30). Matched, no DM, button taps, links after the tap and
+// follow-ups fall on the day of the comment; DMs sent on the day they went
+// out; link taps and replies on the day they happened. A column of the
+// Follow first or tap step, the link button or the follow-up only shows when
+// that step has a count.
+function printAutomationSeriesTable(series, steps, unitWords) {
+  const n = (v) => (typeof v === "number" ? v : 0);
+  const used = (key, stepKey) => n(steps[stepKey || key]) > 0 || series.some((b) => n(b[key]) > 0);
+  const columns = [
+    { key: "commented", label: "Matched" },
+    { key: "sent", label: "DMs sent" },
+    { key: "not_sent", label: "No DM" },
+    used("tapped") ? { key: "tapped", label: "Button taps" } : null,
+    used("got_link") ? { key: "got_link", label: "Got link" } : null,
+    used("clicked", "linked") ? { key: "clicked", label: "Link taps" } : null,
+    { key: "answered", label: "Wrote back" },
+    used("follow_ups") ? { key: "follow_ups", label: "Follow-ups" } : null,
+  ].filter(Boolean);
+  console.log(
+    `${unitWords}: matched, no DM${columns.some((c) => c.key === "tapped") ? ", button taps, links" : ""}${columns.some((c) => c.key === "follow_ups") ? " and follow-ups" : ""} on the day of the comment; DMs sent on the day they went out; link taps and replies on the day they happened`
+  );
+  const dayWidth = Math.max(10, ...series.map((b) => String(b.day || "").length));
+  console.log(`  ${"".padEnd(dayWidth)}${columns.map((c) => `  ${c.label}`).join("")}`);
+  for (const b of series) {
+    console.log(`  ${String(b.day || "?").padEnd(dayWidth)}${columns.map((c) => `  ${String(n(b[c.key])).padStart(c.label.length)}`).join("")}`);
+  }
+}
+
+async function cmdAutomationsResults(config, flags, positional) {
+  const id = flags.id || positional[0];
+  if (!id) {
+    exitWithError("Usage: omnisocials automations:results <id> [--period 7d|30d|all --time-zone <IANA name, default this machine's>]");
+  }
+
+  const query = {};
+  if (flags.period !== undefined) query.period = pickOneOf("--period", flags.period, AUTOMATION_RESULT_PERIODS);
+  // --timezone (the spelling of analytics:best-times) works too.
+  const tzFlag = flags["time-zone"] !== undefined ? "time-zone" : flags.timezone !== undefined ? "timezone" : null;
+  query.time_zone = tzFlag ? parseTimeZone(`--${tzFlag}`, flags[tzFlag]) : machineTimeZone();
+
+  const result = await apiRequest(config, "GET", `/automations/${id}/results`, undefined, query);
+  handleAutomationResult(result, flags, (data) => printAutomationResults(id, data || {}, query.time_zone));
+}
+
+// automations:story: one person's whole story with the automation (the
+// dashboard's person panel, GET /automations/{id}/events/{event_id}/story):
+// the event, what they wrote, the post, the DM the automation sends now, and
+// the DM conversation from 5 minutes before the comment to 8 days after it.
+// The DM texts (`messages`, and `said` of a DM or story reply) come only to a
+// key with inbox:read; without it they are null and the rest is there.
+function printAutomationStory(automationId, d) {
+  const event = d.event || {};
+  const person = event.person || {};
+  const who = person.username ? `@${person.username}` : person.id ? `person ${person.id}` : "(unknown)";
+  console.log(`Story of ${who}, event ${d.event_id || event.id} of automation ${automationId}`);
+  console.log(`What happened: ${formatAutomationEvent(event)}`);
+  const kindWord = AUTOMATION_KIND_WORDS[d.kind] || d.kind || "comment";
+  if (d.said) console.log(`Wrote (${kindWord}): ${quoteOutside(d.said, 200)}`);
+  else if (d.kind && d.kind !== "comment") console.log(`Wrote (${kindWord}): hidden (the key needs inbox:read for DM texts)`);
+  if (d.post) {
+    const caption = d.post.caption ? quoteOutside(d.post.caption, 120) : "(no caption)";
+    console.log(`On the post: ${caption}${d.post.thumbnail ? `  ${d.post.thumbnail}` : ""}`);
+  }
+  const dm = d.dm || {};
+  if (dm.text || dm.button) {
+    console.log(
+      `The DM the automation sends now: ${dm.text ? quoteOutside(dm.text, 200) : "(no text)"}${dm.button ? `  [button: ${quoteOutside(dm.button, 20)}]` : ""}`
+    );
+  }
+  if (d.messages === null || d.messages === undefined) {
+    console.log('Conversation: hidden. DMs are private: the key needs inbox:read (a key made with "Social inbox" switched on, Settings > API).');
+    return;
+  }
+  const messages = Array.isArray(d.messages) ? d.messages : [];
+  if (!messages.length) {
+    console.log("Conversation: no DMs with this person from the comment to 8 days after it.");
+    return;
+  }
+  console.log(`Conversation (${messages.length} message${messages.length === 1 ? "" : "s"}, oldest first, up to 8 days after the comment)`);
+  for (const m of messages) {
+    const from = m.direction === "outgoing" ? (m.automation ? "account (automation)" : "account (by hand)") : who;
+    console.log(`  ${m.at || "?"}  ${from}: ${m.text ? quoteOutside(m.text, 200) : "(no text)"}`);
+  }
+}
+
+async function cmdAutomationsStory(config, flags, positional) {
+  const id = flags.id || positional[0];
+  const eventId = flags["event-id"] || positional[1];
+  if (!id || !eventId) {
+    exitWithError(
+      "Usage: omnisocials automations:story <automation_id> <event_id>  (the event id is the #number of a row in automations:events)"
+    );
+  }
+  // The API answers 400 validation_error for an event id that is not a
+  // number; the CLI says so before it calls.
+  if (!/^\d{1,18}$/.test(String(eventId))) {
+    exitWithError(`The event id must be a number: the #number of a row in automations:events (got "${eventId}")`);
+  }
+
+  const result = await apiRequest(
+    config,
+    "GET",
+    `/automations/${encodeURIComponent(id)}/events/${encodeURIComponent(eventId)}/story`
+  );
+  handleAutomationResult(result, flags, (data) => printAutomationStory(id, data || {}));
 }
 
 // --- Locations (Instagram or Threads place tagging) ---
@@ -4935,11 +5340,13 @@ TAGS (labels on posts inside OmniSocials, never sent to a platform; one name per
 
 AUTOMATIONS (comment to DM on Instagram or a Facebook Page, DM keywords on X: needs the opt-in automations:read / automations:write scopes)
   automations:list               List automations: trigger, post, stats [--status active|paused|completed --platform instagram|facebook|x --post-id <id>]
-  automations:get <id>           Full detail: trigger, post, DM, public reply, follow first, follow-up, limits, stats
-  automations:create             Answer a keyword in a comment with a DM, once per person [--dm "<text>" (required) --keywords "guide,link" --platform instagram|facebook|x (default instagram; on Facebook the DM lands in Messenger; on X it answers DMs only, with no post or reply, while X DMs are on) --post-id <id> | --instagram-media-id <id> | --facebook-post-id <id> --reply "<text>" (repeat for variations) --match word|contains|any --scope post|next_post|any --triggers comment,dm,story_reply (Facebook: comment,dm; X: dm) --max-sends <n> --stop-at <ISO8601> --follow-first on|off (Instagram only: the DM waits until the person follows you) --follow-text --follow-button --not-following-text --not-following-button --follow-up-text "<text>" (Instagram and Facebook: one more DM after the answer) --follow-up-delay <1-23> (hours, default 23) --follow-up-button-title "<label>" --follow-up-button-url <https://...> (together: a link button) --follow-up-tap-text --follow-up-tap-button (Instagram) --name --paused]
-  automations:update <id>        Change only what you pass; the rest keeps its value [same flags, plus --pause | --resume; --follow-first off keeps the texts, new texts keep the switch; --follow-up-text switches the follow-up on, --no-follow-up off (the texts stay), --no-follow-up-button removes its button, the delay, button and tap flags alone keep the switch]
+  automations:get <id>           Full detail: trigger, post, DM and its link button, public reply, follow first, follow-up, limits, stats (link taps, replies)
+  automations:create             Answer a keyword in a comment with a DM, once per person [--dm "<text>" (required) --dm-button-title "<label>" --dm-button-url <https://...> (together: a link button under the DM that counts taps; https only, up to 900 characters; Instagram and Facebook, not X; the DM then holds 640 characters) --keywords "guide,link" --platform instagram|facebook|x (default instagram; on Facebook the DM lands in Messenger; on X it answers DMs only, with no post or reply, while X DMs are on) --post-id <id> | --instagram-media-id <id> | --facebook-post-id <id> --reply "<text>" (repeat for variations) --match word|contains|any --scope post|next_post|any --triggers comment,dm,story_reply (Facebook: comment,dm; X: dm) --max-sends <n> --stop-at <ISO8601> --follow-first on|off (Instagram only: the DM waits until the person follows you) --follow-text --follow-button --not-following-text --not-following-button --follow-up-text "<text>" (Instagram and Facebook: one more DM after the answer) --follow-up-delay <1-23> (hours, default 23) --follow-up-button-title "<label>" --follow-up-button-url <https://...> (together: a link button) --follow-up-tap-text --follow-up-tap-button (Instagram) --name --paused]
+  automations:update <id>        Change only what you pass; the rest keeps its value [same flags, plus --pause | --resume; --dm-button-title + --dm-button-url replace the DM's button, --no-dm-button removes it, a new --dm keeps it; --follow-first off keeps the texts, new texts keep the switch; --follow-up-text switches the follow-up on, --no-follow-up off (the texts stay), --no-follow-up-button removes its button, the delay, button and tap flags alone keep the switch]
   automations:delete <id>        Delete an automation (DMs that went out stay)
-  automations:events <id>        Activity: who wrote what, the DM sent, queued, waiting for a follow or a tap, why it was skipped, and the follow-up [--outcome sent|skipped|failed|pending|queued|opted_out|waiting --limit <1-100> --offset]
+  automations:events <id>        Activity: each row's event id (#number), who wrote what (and the keyword form it matched), the DM sent, queued, waiting for a follow or a tap, why it was skipped, a tap on the link, a reply, and the follow-up [--outcome sent|skipped|failed|pending|queued|opted_out|waiting|not_sent (not_sent = skipped and failed: everyone who got no DM) --filter clicked|answered (people who tapped the DM's link, who wrote back within 7 days) --limit <1-100> --offset]
+  automations:results <id>       Results per step with rates: commented, got the DM, tapped the link, wrote back, follow-ups; why people got no DM; every step per day; the posts that went live in the period (which post brought the comments) [--period 7d|30d|all (default 30d) --time-zone <IANA name> (default this machine's)]
+  automations:story <id> <event-id>  One person's whole story: what they wrote, the post, the DM the automation sends, what happened, and the DM conversation up to 8 days after the comment (the DM texts need inbox:read on the key); the event id is the #number of a row in automations:events
   Follow first (Instagram only): the first DM carries a button (--follow-text, --follow-button); a tap checks
   whether the person follows you: a follower gets --dm, anyone else the --not-following-text with its button,
   and every later tap checks again. A DM or story reply trigger checks at once. Texts left out use the defaults.
@@ -4948,6 +5355,14 @@ AUTOMATIONS (comment to DM on Instagram or a Facebook Page, DM keywords on X: ne
   comment the first DM becomes a tap step (a short text with a button, --follow-up-tap-text, --follow-up-tap-button):
   the tap sends the --dm text. A DM or story reply trigger needs no tap; on Facebook only people who answer the DM
   in Messenger get it. It is skipped when the person stopped, your team answered by hand or the window closed.
+  Link button (Instagram and Facebook, not X): --dm-button-title (up to 20 characters) and --dm-button-url (https://
+  only, up to 900 characters) put a button under the DM; a tap goes through a short OmniSocials link that counts it,
+  then on to your address (for 60 days after the DM, while the organisation has a plan). Instagram shows it on every
+  answer; on Facebook a comment answer has no button (the address goes under the text, not counted). A link written
+  in the DM text is never counted. X refuses a button (400 dm_button_not_supported): put the link in the text.
+  --match word (default): the keyword as a whole word, in the forms people write it (capitals, accents, fancy letters,
+  longer letter runs like "guideee", a plural or common ending like "guides"), never part of another word ("linkedin"
+  does not match "link"), no typos. contains = anywhere in the text, any = every comment.
 
 LOCATIONS
   locations:search "<name>"      Find location ids for a place [--platform instagram|threads --latitude --longitude]
@@ -5024,7 +5439,7 @@ POST OPTIONS (for posts:create / posts:create-and-publish / posts:update)
   --dm-keywords <a,b>            Comment to DM: whoever comments one of these words on the post gets a DM, once per person (Instagram or Facebook must be in --channels; needs automations:write on the key). Pair with --dm-message
   --dm-message "<text>"          Comment to DM: the DM to send (max 1000 chars)
   --dm-reply "<text>"            Comment to DM: public reply under the comment; repeat the flag (or pass a comma list) for rotating variations, max 10
-  --dm-match <mode>              Comment to DM: word (default, whole word), contains, any (every comment, no keywords)
+  --dm-match <mode>              Comment to DM: word (default, the whole word in the forms people write it: capitals, a plural), contains, any (every comment, no keywords)
   --dm-max-sends <n>             Comment to DM: stop after n DMs
   --dm-stop-at <ISO8601>         Comment to DM: stop at this time
   --dm-platforms <a,b>           Comment to DM: the channels that get it, instagram,facebook (one automation each; default Instagram when the post goes there, else Facebook)
@@ -5133,7 +5548,12 @@ EXAMPLES
   omnisocials automations:create --post-id 83778183 --keywords "guide" --dm "Here is the guide: https://example.com/guide" --follow-first on --follow-text "Tap below and I'll send you the guide" --follow-button "Send me the guide"
   omnisocials automations:create --platform facebook --facebook-post-id 104857600_123456789 --keywords "guide" --dm "Here is the guide: https://example.com/guide"
   omnisocials automations:create --platform x --keywords "guide" --dm "Here is the guide: https://example.com/guide" --paused
+  omnisocials automations:create --post-id 83778183 --keywords "guide" --dm "Here is the free guide 👇" --dm-button-title "Get the guide" --dm-button-url https://example.com/guide
   omnisocials automations:events 100000004
+  omnisocials automations:events 100000004 --filter clicked
+  omnisocials automations:results 100000004 --period 7d
+  omnisocials automations:events 100000004 --outcome not_sent
+  omnisocials automations:story 100000004 5521
   omnisocials inbox:list --platform instagram --unread
   omnisocials inbox:next --platform instagram
   omnisocials inbox:reply <conversation-id> --text "Thanks for reaching out!" --message-id <message-id> --next
@@ -5194,6 +5614,8 @@ const COMMANDS = {
   "automations:update": { handler: cmdAutomationsUpdate },
   "automations:delete": { handler: cmdAutomationsDelete },
   "automations:events": { handler: cmdAutomationsEvents },
+  "automations:results": { handler: cmdAutomationsResults },
+  "automations:story": { handler: cmdAutomationsStory },
   "locations:search": { handler: cmdLocationsSearch },
   "pinterest:products": { handler: cmdPinterestProducts },
   "pinterest:validate": { handler: cmdPinterestValidate },

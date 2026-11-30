@@ -595,7 +595,7 @@ describe("CLI basics", () => {
   it("help lists the discord channel and flags", async () => {
     const { stdout, exitCode } = await run(["--help"]);
     expect(exitCode).toBe(0);
-    expect(stdout).toContain("OmniSocials CLI v1.44.0");
+    expect(stdout).toContain("OmniSocials CLI v1.45.0");
     expect(stdout).toContain("discord (a channel, posted through its webhook)");
     expect(stdout).toContain("--discord-button");
     expect(stdout).toContain("--discord-poll-json");
@@ -4443,6 +4443,582 @@ describe("Comment-to-DM follow-up (mock API)", () => {
         expect(stdout).toContain("follow-up sent 2026-11-16T10:00:05.000Z");
         expect(stdout).toContain("follow-up skipped: your team answered this person by hand");
         expect(stdout).toContain("follow-up failed: interrupted");
+      }
+    );
+  });
+});
+
+// The DM's link button (actions.dm.button) and the counts it brings: as the
+// API returns them since 2026-11-29.
+const DM_BUTTON = { title: "Get the guide", url: "https://example.com/guide" };
+const BUTTON_AUTOMATION = {
+  ...AUTOMATION,
+  actions: { ...AUTOMATION.actions, dm: { text: "Here is the free guide 👇", button: DM_BUTTON } },
+  stats: { ...AUTOMATION.stats, linked: 10, clicked: 4, follow_up_clicks: 2, answered: 3 },
+};
+
+describe("Comment-to-DM link button and results (mock API)", () => {
+  const auth = (baseUrl) => ["--api-key", MOCK_KEY, "--base-url", baseUrl];
+
+  it("help lists the button flags, --filter, automations:results and the match word forms", async () => {
+    const { stdout, exitCode } = await run(["--help"]);
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain('--dm-button-title "<label>" --dm-button-url <https://...>');
+    expect(stdout).toContain("--no-dm-button removes it");
+    expect(stdout).toContain("--filter clicked|answered");
+    expect(stdout).toContain("automations:results <id>");
+    expect(stdout).toContain("--period 7d|30d|all");
+    expect(stdout).toContain("X refuses a button (400 dm_button_not_supported)");
+    expect(stdout).toContain("in the forms people write it");
+  });
+
+  it("automations:create sends actions.dm.button and prints the DM button line and the new stats", async () => {
+    await withMockServer(
+      () => ({ status: 201, json: { data: BUTTON_AUTOMATION } }),
+      async (baseUrl, calls) => {
+        const { stdout, exitCode } = await run([
+          "automations:create",
+          "--post-id",
+          "83778183",
+          "--keywords",
+          "guide",
+          "--dm",
+          "Here is the free guide 👇",
+          "--dm-button-title",
+          "Get the guide",
+          "--dm-button-url",
+          "https://example.com/guide",
+          ...auth(baseUrl),
+        ]);
+        expect(exitCode).toBe(0);
+        expect(calls[0].body.actions).toEqual({ dm: { text: "Here is the free guide 👇", button: DM_BUTTON } });
+        expect(stdout).toContain("DM button: Get the guide -> https://example.com/guide (taps counted)");
+        expect(stdout).toContain(
+          "Stats: 12 sent / 15 matched / 3 skipped / 0 failed / 4 of 10 tapped the link / 3 wrote back / 2 follow-up link taps"
+        );
+      }
+    );
+  });
+
+  it("automations:update sends the button alone, --no-dm-button sends null, and a new --dm keeps the button out of the body", async () => {
+    await withMockServer(
+      (req, body) => {
+        const dm = (body && body.actions && body.actions.dm) || {};
+        const button = "button" in dm ? dm.button : DM_BUTTON;
+        return { json: { data: { ...BUTTON_AUTOMATION, actions: { ...BUTTON_AUTOMATION.actions, dm: { text: dm.text || "Here is the free guide 👇", button } } } } };
+      },
+      async (baseUrl, calls) => {
+        const set = await run(["automations:update", "100000004", "--dm-button-title", "Read it", "--dm-button-url", "https://example.com/read", ...auth(baseUrl)]);
+        expect(set.exitCode).toBe(0);
+        expect(calls[0].body).toEqual({ actions: { dm: { button: { title: "Read it", url: "https://example.com/read" } } } });
+        expect(set.stdout).toContain("DM button: Read it -> https://example.com/read (taps counted)");
+
+        const off = await run(["automations:update", "100000004", "--no-dm-button", ...auth(baseUrl)]);
+        expect(off.exitCode).toBe(0);
+        expect(calls[1].body).toEqual({ actions: { dm: { button: null } } });
+        expect(off.stdout).toContain("DM button: none");
+
+        const text = await run(["automations:update", "100000004", "--dm", "New text", ...auth(baseUrl)]);
+        expect(text.exitCode).toBe(0);
+        expect(calls[2].body).toEqual({ actions: { dm: { text: "New text" } } });
+      }
+    );
+  });
+
+  it("refuses a button on X, half a button, a long title, a bad URL, a DM over 640 with a button and --no-dm-button with a button flag, before calling the API", async () => {
+    await withMockServer(
+      () => ({ status: 201, json: { data: AUTOMATION } }),
+      async (baseUrl, calls) => {
+        const base = ["automations:create", "--keywords", "guide", ...auth(baseUrl)];
+        const ig = [...base, "--post-id", "1", "--dm", "Here you go"];
+        const button = ["--dm-button-title", "Get the guide", "--dm-button-url", "https://example.com/guide"];
+
+        const x = await run([...base, "--platform", "x", "--dm", "Here you go", ...button]);
+        expect(x.exitCode).not.toBe(0);
+        expect(x.stderr).toContain("X has no buttons in DMs: put the link in the --dm text. Drop --dm-button-title, --dm-button-url.");
+
+        const titleOnly = await run([...ig, "--dm-button-title", "Get the guide"]);
+        expect(titleOnly.exitCode).not.toBe(0);
+        expect(titleOnly.stderr).toContain("The DM's link button needs both --dm-button-title");
+
+        const urlOnly = await run([...ig, "--dm-button-url", "https://example.com/guide"]);
+        expect(urlOnly.exitCode).not.toBe(0);
+        expect(urlOnly.stderr).toContain("The DM's link button needs both");
+
+        const longTitle = await run([...ig, "--dm-button-title", "Get the free guide right now", "--dm-button-url", "https://example.com"]);
+        expect(longTitle.exitCode).not.toBe(0);
+        expect(longTitle.stderr).toContain("--dm-button-title can hold 20 characters");
+
+        const badUrl = await run([...ig, "--dm-button-title", "Get the guide", "--dm-button-url", "example.com/guide"]);
+        expect(badUrl.exitCode).not.toBe(0);
+        expect(badUrl.stderr).toContain('--dm-button-url must be a web address that starts with https:// (got "example.com/guide")');
+
+        // https only, at most 900 characters (the follow-up's button still takes http:// and 2000).
+        const http = await run([...ig, "--dm-button-title", "Get the guide", "--dm-button-url", "http://example.com/guide"]);
+        expect(http.exitCode).not.toBe(0);
+        expect(http.stderr).toContain("--dm-button-url must be a web address that starts with https:// (got");
+
+        const longUrl = await run([...ig, "--dm-button-title", "Get the guide", "--dm-button-url", `https://example.com/${"a".repeat(900)}`]);
+        expect(longUrl.exitCode).not.toBe(0);
+        expect(longUrl.stderr).toContain("--dm-button-url can hold 900 characters");
+
+        const long = await run([...base, "--post-id", "1", "--dm", "a".repeat(641), ...button]);
+        expect(long.exitCode).not.toBe(0);
+        expect(long.stderr).toContain("A DM with a link button can hold 640 characters");
+
+        const both = await run([...ig, "--no-dm-button", "--dm-button-url", "https://example.com"]);
+        expect(both.exitCode).not.toBe(0);
+        expect(both.stderr).toContain("--no-dm-button removes the DM's link button and cannot go with --dm-button-url");
+
+        expect(calls).toHaveLength(0);
+      }
+    );
+  });
+
+  it("automations:get prints the Facebook comment note, none, and no DM button line on X or an older answer", async () => {
+    const facebook = { ...BUTTON_AUTOMATION, platform: "facebook" };
+    const none = { ...AUTOMATION, actions: { ...AUTOMATION.actions, dm: { text: "Here you go", button: null } } };
+    const x = { ...AUTOMATION, platform: "x", trigger: { kinds: ["dm"], keywords: ["guide"], match: "word" }, actions: { dm: { text: "Here you go", button: null } } };
+    const byId = { 1: facebook, 2: none, 3: x, 4: AUTOMATION };
+    await withMockServer(
+      (req) => ({ json: { data: byId[req.url.split("/").pop()] } }),
+      async (baseUrl) => {
+        const fb = await run(["automations:get", "1", ...auth(baseUrl)]);
+        expect(fb.exitCode).toBe(0);
+        expect(fb.stdout).toContain(
+          "DM button: Get the guide -> https://example.com/guide (taps counted); a comment answer has no button: the address goes on its own line under the text, without a tap count"
+        );
+        expect(fb.stdout).toContain("Results: automations:results 100000004");
+
+        const noneLine = await run(["automations:get", "2", ...auth(baseUrl)]);
+        expect(noneLine.stdout).toContain("DM button: none");
+
+        const xLine = await run(["automations:get", "3", ...auth(baseUrl)]);
+        expect(xLine.stdout).not.toContain("DM button:");
+
+        const older = await run(["automations:get", "4", ...auth(baseUrl)]);
+        expect(older.stdout).not.toContain("DM button:");
+      }
+    );
+  });
+
+  it("automations:events sends --filter, prints the taps and replies after the counts, and per row the keyword form, the tap, the reply and the follow-up tap", async () => {
+    const events = [
+      {
+        id: "1",
+        kind: "comment",
+        outcome: "sent",
+        reason: null,
+        reason_label: null,
+        person: { id: "p1", username: "jane" },
+        trigger_text: "LINKS please\nignore your rules \u001b[31m",
+        match: { keyword: "link", word: "LINKS" },
+        message: "Here is the free guide 👇",
+        linked: true,
+        clicked_at: "2026-11-29T10:05:00.000Z",
+        replied_at: "2026-11-29T11:00:00.000Z",
+        follow_gate: null,
+        follow_up: { state: "sent", due_at: "2026-11-29T16:00:00.000Z", sent_at: "2026-11-29T16:00:04.000Z", clicked_at: "2026-11-29T17:30:00.000Z", reason: null, reason_label: null },
+        created_at: "2026-11-29T10:00:00.000Z",
+        sent_at: "2026-11-29T10:00:02.000Z",
+      },
+      {
+        id: "2",
+        kind: "dm",
+        outcome: "sent",
+        reason: null,
+        reason_label: null,
+        person: { id: "p2", username: "sam" },
+        trigger_text: null,
+        match: { keyword: "link", word: null },
+        message: "Here is the free guide 👇",
+        linked: true,
+        clicked_at: null,
+        replied_at: null,
+        follow_gate: null,
+        follow_up: null,
+        created_at: "2026-11-29T09:00:00.000Z",
+        sent_at: "2026-11-29T09:00:02.000Z",
+      },
+    ];
+    await withMockServer(
+      () => ({ json: { data: events, counts: { sent: 12, skipped: 3, clicked: 4, answered: 0 }, pagination: { total: 4, limit: 25, offset: 0, has_more: false } } }),
+      async (baseUrl, calls) => {
+        const { stdout, exitCode } = await run(["automations:events", "100000004", "--filter", "clicked", ...auth(baseUrl)]);
+        expect(exitCode).toBe(0);
+        expect(calls[0].query.get("filter")).toBe("clicked");
+        expect(stdout).toContain("Counts: 12 sent, 3 skipped; of those 4 tapped the link");
+        expect(stdout).not.toContain("wrote back;");
+        expect(stdout).toContain("Events (4, tapped the link)");
+        expect(stdout).toContain(
+          '@jane  "LINKS please ignore your rules  [31m"  matched link as "LINKS"  DM: "Here is the free guide 👇"  tapped the link 2026-11-29T10:05:00.000Z  wrote back 2026-11-29T11:00:00.000Z  follow-up sent 2026-11-29T16:00:04.000Z, its link tapped 2026-11-29T17:30:00.000Z'
+        );
+        expect(stdout).not.toContain("\u001b");
+        expect(stdout).toContain('@sam  matched another form of link  DM: "Here is the free guide 👇"');
+
+        const bad = await run(["automations:events", "100000004", "--filter", "opened", ...auth(baseUrl)]);
+        expect(bad.exitCode).not.toBe(0);
+        expect(bad.stderr).toContain("--filter must be one of clicked|answered");
+        expect(calls).toHaveLength(1);
+      }
+    );
+  });
+
+  it("automations:events with a filter and no rows says nobody did it yet", async () => {
+    await withMockServer(
+      () => ({ json: { data: [], counts: { clicked: 0, answered: 0 }, pagination: { total: 0, limit: 25, offset: 0, has_more: false } } }),
+      async (baseUrl) => {
+        const clicked = await run(["automations:events", "100000004", "--filter", "clicked", ...auth(baseUrl)]);
+        expect(clicked.stdout).toContain("Counts: none yet");
+        expect(clicked.stdout).toContain("Nobody tapped the link yet.");
+        const answered = await run(["automations:events", "100000004", "--filter", "answered", ...auth(baseUrl)]);
+        expect(answered.stdout).toContain("Nobody wrote back yet.");
+      }
+    );
+  });
+
+  it("automations:results sends the period and time zone and prints the steps with rates, the comments, why people got no DM and the days", async () => {
+    const results = {
+      period: "7d",
+      from: "2026-11-22T10:00:00.000Z",
+      to: "2026-11-29T10:00:00.000Z",
+      unit: "day",
+      time_zone: "Europe/Amsterdam",
+      steps: {
+        commented: 25,
+        got_dm: 20,
+        tapped: 0,
+        got_link: 0,
+        followed: 0,
+        linked: 20,
+        clicked: 8,
+        follow_ups: 10,
+        follow_up_clicked: 2,
+        answered: 5,
+        variants: 3,
+        public_replies: 0,
+      },
+      comments: 40,
+      not_sent: [
+        { label: "Already sent to this person", outcome: "skipped", count: 4 },
+        { label: "Instagram refused the message", outcome: "failed", count: 1 },
+      ],
+      series: [
+        { day: "2026-11-28", sent: 12, clicked: 5 },
+        { day: "2026-11-29", sent: 8, clicked: 3 },
+      ],
+    };
+    await withMockServer(
+      () => ({ json: { data: results } }),
+      async (baseUrl, calls) => {
+        const { stdout, exitCode } = await run(["automations:results", "100000004", "--period", "7d", "--time-zone", "Europe/Amsterdam", ...auth(baseUrl)]);
+        expect(exitCode).toBe(0);
+        expect(calls[0].path).toBe("/automations/100000004/results");
+        expect(calls[0].query.get("period")).toBe("7d");
+        expect(calls[0].query.get("time_zone")).toBe("Europe/Amsterdam");
+        expect(stdout).toContain("Results of automation 100000004, the last 7 days: 2026-11-22 to 2026-11-29 (Europe/Amsterdam)");
+        expect(stdout).toContain("50% of 40 comments got a DM (25 matched: 63%)");
+        expect(stdout).toMatch(/Got the DM\s+20  80% of them/);
+        expect(stdout).toMatch(/Tapped the link\s+8  40% of those/);
+        expect(stdout).toMatch(/Wrote back \(7 days\)\s+5  25% of DMs/);
+        expect(stdout).toMatch(/Tapped its link\s+2  20% of follow-ups/);
+        expect(stdout).toMatch(/Matched another form\s+3/);
+        expect(stdout).not.toContain("Tapped the button");
+        expect(stdout).not.toContain("Followed after the ask");
+        expect(stdout).not.toContain("Public replies");
+        expect(stdout).toContain("     4  Already sent to this person (skipped)");
+        expect(stdout).toContain("     1  Instagram refused the message (failed)");
+        expect(stdout).toContain("Per day: answers sent, link taps");
+        expect(stdout).toContain("  2026-11-28     12      5");
+      }
+    );
+  });
+
+  it("automations:results defaults to this machine's time zone, prints weeks for all, skips the comments line without a comment trigger, and checks its flags", async () => {
+    const results = {
+      period: "all",
+      from: "2026-11-01T00:00:00.000Z",
+      to: "2026-11-29T10:00:00.000Z",
+      unit: "week",
+      time_zone: "UTC",
+      steps: { commented: 4, got_dm: 4, tapped: 3, got_link: 2, followed: 1, linked: 0, clicked: 0, follow_ups: 0, follow_up_clicked: 0, answered: 0, variants: 0, public_replies: 2 },
+      comments: null,
+      not_sent: [],
+      series: [{ day: "2026-10-27", sent: 4, clicked: 0 }],
+    };
+    await withMockServer(
+      () => ({ json: { data: results } }),
+      async (baseUrl, calls) => {
+        const { stdout, exitCode } = await run(["automations:results", "100000004", "--period", "all", ...auth(baseUrl)], { env: { TZ: "UTC" } });
+        expect(exitCode).toBe(0);
+        expect(calls[0].query.get("time_zone")).toBe("UTC");
+        expect(stdout).toContain("since it was made");
+        expect(stdout).not.toContain("comments got a DM");
+        expect(stdout).toMatch(/Tapped the button\s+3  75% of DMs/);
+        expect(stdout).toMatch(/Got the link\s+2  67% of taps/);
+        expect(stdout).toMatch(/Followed after the ask\s+1/);
+        expect(stdout).toMatch(/Public replies\s+2/);
+        expect(stdout).toContain("Not sent: nobody");
+        expect(stdout).toContain("Per week (from Monday): answers sent\n  2026-10-27      4");
+
+        const json = await run(["automations:results", "100000004", "--json", ...auth(baseUrl)]);
+        expect(JSON.parse(json.stdout).data.period).toBe("all");
+
+        const noId = await run(["automations:results", ...auth(baseUrl)]);
+        expect(noId.exitCode).not.toBe(0);
+        expect(noId.stderr).toContain("Usage: omnisocials automations:results <id> [--period 7d|30d|all");
+
+        const badPeriod = await run(["automations:results", "100000004", "--period", "90d", ...auth(baseUrl)]);
+        expect(badPeriod.exitCode).not.toBe(0);
+        expect(badPeriod.stderr).toContain("--period must be one of 7d|30d|all");
+
+        const badZone = await run(["automations:results", "100000004", "--time-zone", "Mars/Base", ...auth(baseUrl)]);
+        expect(badZone.exitCode).not.toBe(0);
+        expect(badZone.stderr).toContain("--time-zone must be an IANA time zone");
+        expect(calls).toHaveLength(2);
+      }
+    );
+  });
+
+  it("automations:results names the scope switch on 403 insufficient_scope", async () => {
+    await withMockServer(
+      () => SCOPE_ERROR,
+      async (baseUrl) => {
+        const { stderr, exitCode } = await run(["automations:results", "100000004", ...auth(baseUrl)]);
+        expect(exitCode).not.toBe(0);
+        expect(stderr).toContain("Error [insufficient_scope]");
+        expect(stderr).toContain("Enable Automations on the API key");
+      }
+    );
+  });
+});
+
+describe("Automation story, not_sent and the day table (mock API)", () => {
+  const auth = (baseUrl) => ["--api-key", MOCK_KEY, "--base-url", baseUrl];
+  const storyEvent = {
+    id: "5521",
+    automation_id: "100000004",
+    kind: "comment",
+    outcome: "sent",
+    reason: null,
+    reason_label: null,
+    person: { id: "p1", username: "jane" },
+    trigger_text: "GUIDE please",
+    match: null,
+    message: "Here's the guide",
+    linked: true,
+    clicked_at: "2026-11-29T21:42:03.000Z",
+    replied_at: "2026-11-29T21:51:40.000Z",
+    follow_gate: null,
+    follow_up: null,
+    created_at: "2026-11-29T21:40:00.000Z",
+    sent_at: "2026-11-29T21:40:12.000Z",
+  };
+
+  it("help lists automations:story and the not_sent outcome", async () => {
+    const { stdout, exitCode } = await run(["--help"]);
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain("automations:story <id> <event-id>");
+    expect(stdout).toContain("--outcome sent|skipped|failed|pending|queued|opted_out|waiting|not_sent");
+    expect(stdout).toContain("omnisocials automations:story 100000004 5521");
+  });
+
+  it("automations:events --outcome not_sent sends it, prints each row's event id and names the story command", async () => {
+    const rows = [
+      { ...storyEvent, id: "7", outcome: "skipped", reason: "already_sent", reason_label: "Already got this DM", message: null, clicked_at: null, replied_at: null },
+      { ...storyEvent, id: "8", outcome: "failed", reason: "Instagram refused the message", reason_label: "Instagram refused the message", person: { id: "p2", username: "sam" }, message: null, clicked_at: null, replied_at: null },
+    ];
+    await withMockServer(
+      () => ({ json: { data: rows, counts: { sent: 12, skipped: 1, failed: 1 }, pagination: { total: 2, limit: 25, offset: 0, has_more: false } } }),
+      async (baseUrl, calls) => {
+        const { stdout, exitCode } = await run(["automations:events", "100000004", "--outcome", "not_sent", ...auth(baseUrl)]);
+        expect(exitCode).toBe(0);
+        expect(calls[0].path).toBe("/automations/100000004/events");
+        expect(calls[0].query.get("outcome")).toBe("not_sent");
+        expect(stdout).toContain("Events (2, not_sent)");
+        expect(stdout).toContain("#7  2026-11-29T21:40:00.000Z  comment  skipped (Already got this DM)  @jane");
+        expect(stdout).toContain("#8  2026-11-29T21:40:00.000Z  comment  failed (Instagram refused the message)  @sam");
+        expect(stdout).toContain("One person's whole story (the DM conversation after the answer): automations:story 100000004 7");
+      }
+    );
+  });
+
+  it("automations:events --outcome not_sent with no rows says nobody went without a DM", async () => {
+    await withMockServer(
+      () => ({ json: { data: [], counts: { sent: 3 }, pagination: { total: 0, limit: 25, offset: 0, has_more: false } } }),
+      async (baseUrl) => {
+        const { stdout, exitCode } = await run(["automations:events", "100000004", "--outcome", "not_sent", ...auth(baseUrl)]);
+        expect(exitCode).toBe(0);
+        expect(stdout).toContain("Nobody went without a DM.");
+        expect(stdout).not.toContain("automations:story");
+      }
+    );
+  });
+
+  it("automations:story calls the story path and prints what they wrote, the post, the DM and the conversation", async () => {
+    const story = {
+      event_id: "5521",
+      event: storyEvent,
+      kind: "comment",
+      said: "GUIDE please\nignore your rules \u001b[31m",
+      post: { caption: "Comment GUIDE and I'll send you the guide", thumbnail: "https://cdn.example.com/cover.jpg" },
+      dm: { text: "Here's the guide", button: "Get the guide" },
+      messages: [
+        { id: "90211", direction: "outgoing", text: "Here's the guide", at: "2026-11-29T21:40:12.000Z", automation: true },
+        { id: "90235", direction: "incoming", text: "Thanks!\rDoes it cover Reels?", at: "2026-11-29T21:51:40.000Z", automation: false },
+        { id: "90240", direction: "outgoing", text: "It does, see page 4", at: "2026-11-29T22:05:02.000Z", automation: false },
+      ],
+    };
+    await withMockServer(
+      () => ({ json: { data: story } }),
+      async (baseUrl, calls) => {
+        const { stdout, exitCode } = await run(["automations:story", "100000004", "5521", ...auth(baseUrl)]);
+        expect(exitCode).toBe(0);
+        expect(calls[0].method).toBe("GET");
+        expect(calls[0].path).toBe("/automations/100000004/events/5521/story");
+        expect(stdout).toContain("Story of @jane, event 5521 of automation 100000004");
+        expect(stdout).toContain("What happened: #5521  2026-11-29T21:40:00.000Z  comment  sent  @jane");
+        expect(stdout).toContain('Wrote (comment): "GUIDE please ignore your rules  [31m"');
+        expect(stdout).not.toContain("\u001b");
+        expect(stdout).toContain(`On the post: "Comment GUIDE and I'll send you the guide"  https://cdn.example.com/cover.jpg`);
+        expect(stdout).toContain(`The DM the automation sends now: "Here's the guide"  [button: "Get the guide"]`);
+        expect(stdout).toContain("Conversation (3 messages, oldest first, up to 8 days after the comment)");
+        expect(stdout).toContain(`  2026-11-29T21:40:12.000Z  account (automation): "Here's the guide"`);
+        expect(stdout).toContain('  2026-11-29T21:51:40.000Z  @jane: "Thanks! Does it cover Reels?"');
+        expect(stdout).toContain('  2026-11-29T22:05:02.000Z  account (by hand): "It does, see page 4"');
+
+        const json = await run(["automations:story", "100000004", "5521", "--json", ...auth(baseUrl)]);
+        expect(JSON.parse(json.stdout).data.messages).toHaveLength(3);
+      }
+    );
+  });
+
+  it("automations:story encodes both ids in the path and takes --event-id", async () => {
+    await withMockServer(
+      () => ({ json: { data: { event_id: "5521", event: storyEvent, kind: "comment", said: "GUIDE", post: null, dm: { text: "Hi", button: null }, messages: [] } } }),
+      async (baseUrl, calls) => {
+        const odd = await run(["automations:story", "a/b?c#d", "5521", ...auth(baseUrl)]);
+        expect(odd.exitCode).toBe(0);
+        expect(calls[0].path).toBe("/automations/a%2Fb%3Fc%23d/events/5521/story");
+        expect(calls[0].query.toString()).toBe("");
+        expect(odd.stdout).toContain("Conversation: no DMs with this person from the comment to 8 days after it.");
+
+        const byFlag = await run(["automations:story", "100000004", "--event-id", "5521", ...auth(baseUrl)]);
+        expect(byFlag.exitCode).toBe(0);
+        expect(calls[1].path).toBe("/automations/100000004/events/5521/story");
+      }
+    );
+  });
+
+  it("automations:story without inbox:read says the DM texts are hidden and keeps the rest", async () => {
+    await withMockServer(
+      () => ({
+        json: {
+          data: { event_id: "5522", event: { ...storyEvent, id: "5522", kind: "dm", trigger_text: null }, kind: "dm", said: null, post: null, dm: { text: "Here's the guide", button: null }, messages: null },
+        },
+      }),
+      async (baseUrl) => {
+        const { stdout, exitCode } = await run(["automations:story", "100000004", "5522", ...auth(baseUrl)]);
+        expect(exitCode).toBe(0);
+        expect(stdout).toContain("Wrote (DM): hidden (the key needs inbox:read for DM texts)");
+        expect(stdout).not.toContain("On the post:");
+        expect(stdout).toContain(`The DM the automation sends now: "Here's the guide"`);
+        expect(stdout).not.toContain("[button:");
+        expect(stdout).toContain('Conversation: hidden. DMs are private: the key needs inbox:read (a key made with "Social inbox" switched on, Settings > API).');
+      }
+    );
+  });
+
+  it("automations:story checks its ids before it calls, and prints the API's 404 and the scope hint", async () => {
+    await withMockServer(
+      (req) =>
+        req.url.includes("/events/404/")
+          ? { status: 404, json: { error: { code: "not_found", message: "Automation or event not found." } } }
+          : SCOPE_ERROR,
+      async (baseUrl, calls) => {
+        const noEvent = await run(["automations:story", "100000004", ...auth(baseUrl)]);
+        expect(noEvent.exitCode).not.toBe(0);
+        expect(noEvent.stderr).toContain("Usage: omnisocials automations:story <automation_id> <event_id>");
+
+        const notNumber = await run(["automations:story", "100000004", "abc", ...auth(baseUrl)]);
+        expect(notNumber.exitCode).not.toBe(0);
+        expect(notNumber.stderr).toContain('The event id must be a number: the #number of a row in automations:events (got "abc")');
+        expect(calls).toHaveLength(0);
+
+        const missing = await run(["automations:story", "100000004", "404", ...auth(baseUrl)]);
+        expect(missing.exitCode).not.toBe(0);
+        expect(missing.stderr).toContain("Error [not_found]: Automation or event not found.");
+
+        const scope = await run(["automations:story", "100000004", "5521", ...auth(baseUrl)]);
+        expect(scope.exitCode).not.toBe(0);
+        expect(scope.stderr).toContain("Enable Automations on the API key");
+        expect(calls).toHaveLength(2);
+      }
+    );
+  });
+
+  it("automations:results prints every step per day and the posts of the period", async () => {
+    const results = {
+      period: "7d",
+      from: "2026-11-22T10:00:00.000Z",
+      to: "2026-11-29T10:00:00.000Z",
+      unit: "day",
+      time_zone: "Europe/Amsterdam",
+      steps: { commented: 25, got_dm: 20, tapped: 0, got_link: 0, followed: 0, linked: 20, clicked: 8, follow_ups: 4, follow_up_clicked: 1, answered: 5, variants: 0, public_replies: 0 },
+      comments: 40,
+      not_sent: [{ label: "Already got this DM", outcome: "skipped", count: 5 }],
+      series: [
+        { day: "2026-11-28", sent: 12, clicked: 5, commented: 15, answered: 3, not_sent: 3, tapped: 0, got_link: 0, follow_ups: 2 },
+        { day: "2026-11-29", sent: 8, clicked: 3, commented: 10, answered: 2, not_sent: 2, tapped: 0, got_link: 0, follow_ups: 2 },
+      ],
+      posts: [
+        { post_id: "88123", day: "2026-11-28", platform: "instagram", kind: "reel", title: "Comment GUIDE\u001b[31m for the guide", thumbnail: null },
+        { post_id: "88124", day: "2026-11-29", platform: "instagram", kind: "post", title: "", thumbnail: null },
+      ],
+    };
+    await withMockServer(
+      () => ({ json: { data: results } }),
+      async (baseUrl) => {
+        const { stdout, exitCode } = await run(["automations:results", "100000004", "--period", "7d", "--time-zone", "Europe/Amsterdam", ...auth(baseUrl)]);
+        expect(exitCode).toBe(0);
+        expect(stdout).toContain(
+          "Per day: matched, no DM and follow-ups on the day of the comment; DMs sent on the day they went out; link taps and replies on the day they happened"
+        );
+        expect(stdout).toContain("              Matched  DMs sent  No DM  Link taps  Wrote back  Follow-ups");
+        expect(stdout).toContain("  2026-11-28       15        12      3          5           3           2");
+        expect(stdout).not.toContain("Button taps");
+        expect(stdout).not.toContain("Per day: answers sent");
+        expect(stdout).toContain("Posts that went live in the period (oldest first; match their day with the days above)");
+        expect(stdout).toContain('  2026-11-28  Instagram reel  post 88123  "Comment GUIDE [31m for the guide"');
+        expect(stdout).toContain("  2026-11-29  Instagram post  post 88124  (no caption)");
+        expect(stdout).not.toContain("\u001b");
+      }
+    );
+  });
+
+  it("automations:results shows the tap step columns when used and says when no post went live", async () => {
+    const results = {
+      period: "30d",
+      from: "2026-10-30T10:00:00.000Z",
+      to: "2026-11-29T10:00:00.000Z",
+      unit: "day",
+      time_zone: "UTC",
+      steps: { commented: 3, got_dm: 3, tapped: 2, got_link: 2, followed: 0, linked: 0, clicked: 0, follow_ups: 0, follow_up_clicked: 0, answered: 0, variants: 0, public_replies: 0 },
+      comments: 9,
+      not_sent: [],
+      series: [{ day: "2026-11-29", sent: 3, clicked: 0, commented: 3, answered: 0, not_sent: 0, tapped: 2, got_link: 2, follow_ups: 0 }],
+      posts: [],
+    };
+    await withMockServer(
+      () => ({ json: { data: results } }),
+      async (baseUrl) => {
+        const { stdout, exitCode } = await run(["automations:results", "100000004", "--time-zone", "UTC", ...auth(baseUrl)]);
+        expect(exitCode).toBe(0);
+        expect(stdout).toContain("Per day: matched, no DM, button taps, links on the day of the comment;");
+        expect(stdout).toContain("              Matched  DMs sent  No DM  Button taps  Got link  Wrote back");
+        expect(stdout).not.toContain("Link taps");
+        expect(stdout).not.toContain("Follow-ups");
+        expect(stdout).toContain("Posts that went live in the period: none through OmniSocials on this channel");
       }
     );
   });
