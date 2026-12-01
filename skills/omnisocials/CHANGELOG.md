@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.46.0 (2026-12-01)
+
+### Changed
+- **`posts:update --link-url` (and `--link-title`, `--link-description`, `--link-thumbnail-url`) now changes the link card.** The CLI always sent these fields on an update, but the API ignored them until 2026-12-01. The same URL keeps the stored title, description and thumbnail; another URL starts a new card.
+- **The `[ignored_fields]` warning.** The API now names a top-level field it did not read (for example channel options nested under `platforms`) in an `ignored_fields` warning; the CLI prints it with the other warnings after `posts:create`, `posts:create-and-publish` and `posts:update`.
+- **SKILL.md**: the link card on `posts:update`, and "read the warnings after every create and update" (channel options go at the top level, never under `platforms`).
+
 ## 1.45.0 (2026-11-30)
 
 ### Added

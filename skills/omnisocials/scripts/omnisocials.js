@@ -8,7 +8,7 @@ const readline = require("node:readline");
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const VERSION = "1.45.0";
+const VERSION = "1.46.0";
 const DEFAULT_BASE_URL = "https://api.omnisocials.com/v1";
 // Channel identifiers accepted by --channels. "linkedin" is a personal profile;
 // "linkedin_page" is a company page (both can be connected to one workspace and
@@ -1417,9 +1417,10 @@ function outputJson(data) {
 }
 
 // The API's non-blocking notices: `warnings`, a sibling of `data` on post
-// create and update. Codes today: x_url_post_credits (X link-post fee) and
-// image_fit (a feed image cropped or kept per channel, with the undo hint in
-// its message). Printed after the result so an agent relays them to the
+// create and update. Codes today: ignored_fields (top-level body fields the
+// API did not read, named in its message; API since 2026-12-01),
+// x_url_post_credits (X link-post fee) and image_fit (a feed image cropped or
+// kept per channel, with the undo hint in its message). Printed after the result so an agent relays them to the
 // person; --json carries them unchanged and never reaches this.
 function printWarnings(warnings) {
   if (!Array.isArray(warnings) || !warnings.length) return;

@@ -588,6 +588,10 @@ A published post's `posts:get --json` carries `discord.result` (`webhook_id`, `g
 | `--link-description` | Override the preview description |
 | `--link-thumbnail-url` | Override the preview thumbnail image |
 
+The same flags work on `posts:update <id>` (API since 2026-12-01): `--link-url` sets the card (the same URL keeps the stored title, description and thumbnail; another URL starts a new card), and `--link-title`, `--link-description` or `--link-thumbnail-url` alone change the stored card. Before that date an update ignored them.
+
+**Read the warnings after every create and update.** A field the API does not read is not refused: the post is saved without it and the answer prints `[ignored_fields] ...` with the field names. Relay it to the user; never report such a post as done. Channel options always go at the top level of the body (`linkedin: { first_comment }`), never under a `platforms` key; the `--<channel>-first-comment` flags do this for you.
+
 #### Instagram place tag & people tags
 | Flag | Description |
 |---|---|

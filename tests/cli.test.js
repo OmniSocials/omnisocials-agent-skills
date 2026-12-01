@@ -595,7 +595,7 @@ describe("CLI basics", () => {
   it("help lists the discord channel and flags", async () => {
     const { stdout, exitCode } = await run(["--help"]);
     expect(exitCode).toBe(0);
-    expect(stdout).toContain("OmniSocials CLI v1.45.0");
+    expect(stdout).toContain("OmniSocials CLI v1.46.0");
     expect(stdout).toContain("discord (a channel, posted through its webhook)");
     expect(stdout).toContain("--discord-button");
     expect(stdout).toContain("--discord-poll-json");
@@ -2621,6 +2621,36 @@ describe("Image fit per channel (mock API)", () => {
         expect(stdout).toContain("Warnings (1):");
         expect(stdout).toContain("[x_url_post_credits] This post contains 1 X tweet(s) with a link");
         expect(stdout).not.toContain("crop:");
+      }
+    );
+  });
+
+  it("posts:update --link-url sends the link card fields and prints an ignored_fields warning", async () => {
+    const ignored = {
+      code: "ignored_fields",
+      fields: ["platforms"],
+      message: "This endpoint does not read this field, so it was ignored: platforms.",
+    };
+    await withMockServer(
+      () => ({ status: 200, json: { data: { id: "p1", status: "draft" }, warnings: [ignored] } }),
+      async (baseUrl, calls) => {
+        const { stdout, exitCode } = await run([
+          "posts:update",
+          "p1",
+          "--link-url",
+          "https://example.com/essay",
+          "--link-title",
+          "The essay",
+          "--api-key",
+          MOCK_KEY,
+          "--base-url",
+          baseUrl,
+        ]);
+        expect(exitCode).toBe(0);
+        expect(calls[0].method).toBe("PATCH");
+        expect(calls[0].path).toBe("/posts/p1");
+        expect(calls[0].body).toEqual({ link_url: "https://example.com/essay", link_title: "The essay" });
+        expect(stdout).toContain("[ignored_fields] This endpoint does not read this field, so it was ignored: platforms.");
       }
     );
   });
