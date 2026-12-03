@@ -1,0 +1,24 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "omnisocials",
+  "version": "1.0.0",
+  "description": "Plan, publish and measure social media from your bots: posts, stories and reels on 13 networks, the social inbox, comment-to-DM automations and analytics, through the hosted OmniSocials MCP server.",
+  "author": {
+    "name": "OmniSocials",
+    "url": "https://omnisocials.com"
+  },
+  "homepage": "https://docs.omnisocials.com/mcp-server",
+  "repository": "https://github.com/OmniSocials/omnisocials-agent-skills",
+  "license": "MIT",
+  "keywords": [
+    "social-media",
+    "scheduling",
+    "instagram",
+    "linkedin",
+    "tiktok",
+    "youtube",
+    "analytics",
+    "inbox",
+    "omnisocials"
+  ]
+}

@@ -110,6 +110,10 @@ Install this repository as a Cursor plugin. Open **Customize**, import `OmniSoci
 
 The MCP server signs in with OAuth (scopes `social:read` and `social:write`). No API key is stored for it. The CLI still uses `OMNISOCIALS_API_KEY`.
 
+## Rakazo
+
+The [`rakazo/`](rakazo/) folder is a Rakazo plugin: the hosted MCP server plus a short skill for bots. In Rakazo open **Integrations** > **+** > **From GitHub** and paste `https://github.com/OmniSocials/omnisocials-agent-skills/tree/main/rakazo`. Rakazo runs no code from the repository, so the plugin leaves out the CLI.
+
 ## Network endpoints and credentials
 
 For transparency and security review, this plugin only calls OmniSocials services:
