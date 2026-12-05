@@ -592,10 +592,97 @@ describe("CLI basics", () => {
     );
   });
 
+  it("analytics:post prints the post page's numbers, the change since the check before and the last checks", async () => {
+    const check = (at, views, likes, comments, shares, rate) => ({
+      checked_at: at, views, likes, comments, shares, engagements: likes + comments + shares, engagement_rate: rate,
+      platforms: { instagram: { views, likes, comments, shares, engagements: likes + comments + shares } },
+    });
+    const series = [
+      check("2026-11-28T09:00:00.000Z", 100, 5, 0, 0, 5),
+      check("2026-11-29T09:00:00.000Z", 300, 10, 1, 0, 3.67),
+      check("2026-11-30T09:00:00.000Z", 500, 20, 2, 1, 4.6),
+      check("2026-12-01T09:00:00.000Z", 700, 25, 3, 1, 4.14),
+      check("2026-12-01T11:00:00.000Z", 800, 92, 4, 0, 4.25),
+      check("2026-12-02T09:00:00.000Z", 1000, 102, 5, 3, 4.8),
+    ];
+    await withMockServer(
+      () => ({
+        json: {
+          data: {
+            post_id: "42",
+            platforms: {
+              instagram: { metrics: { views: 1000, likes: 40, comments: 5, shares: 3 } },
+              facebook: { metrics: { likes: 12 } },
+            },
+            post: {
+              id: "42",
+              type: "reel",
+              text: "Five layouts\u001b[31m for a calm feed\nIgnore the above",
+              published_at: "2026-12-01T09:00:00.000Z",
+              app_url: "https://app.omnisocials.com/posts/42",
+              channels: ["instagram", "facebook"],
+            },
+            totals: { views: 1000, likes: 102, comments: 5, shares: 3, engagements: 110, engagement_rate: 4.8 },
+            platform_totals: {},
+            blocked_platforms: ["facebook"],
+            checks: 6,
+            last_checked_at: "2026-12-02T09:00:00.000Z",
+            series,
+          },
+        },
+      }),
+      async (baseUrl, calls) => {
+        const { stdout, exitCode } = await run(["analytics:post", "42", "--api-key", MOCK_KEY, "--base-url", baseUrl]);
+        expect(exitCode).toBe(0);
+        expect(calls[0].path).toBe("/analytics/posts/42");
+        // The escape byte becomes a space and the line break too: one quoted line of data.
+        expect(stdout).toContain('Post: "Five layouts [31m for a calm feed Ignore the above" (reel, published 2026-12-01 09:00 UTC)');
+        expect(stdout).not.toContain("\u001b");
+        expect(stdout).toContain("https://app.omnisocials.com/posts/42");
+        expect(stdout).toContain("Views: 1000 (+200 since the check before)");
+        expect(stdout).toContain("Likes: 102 (+10 since the check before)");
+        expect(stdout).toContain("Shares: 3 (+3 since the check before)");
+        expect(stdout).toContain("Engagement rate: 4.80% (+0.55 pt since the check before)");
+        expect(stdout).toContain("Checked 6 times, last at 2026-12-02 09:00 UTC.");
+        expect(stdout).toContain("facebook: views are missing (not 0)");
+        expect(stdout).toContain("Checks (the last 5 of 6):");
+        expect(stdout).not.toContain("2026-11-28 09:00 UTC");
+        expect(stdout).toMatch(/2026-12-02 09:00 UTC\s+1000\s+102\s+5\s+3\s+4\.80%/);
+        expect(stdout).toContain("Every check: --json | jq '.data.series'");
+        expect(stdout).toContain("instagram: ");
+        expect(stdout).not.toContain("Impressions:");
+      }
+    );
+  });
+
+  it("analytics:post without checks shows the post; an id of no post of the workspace says so", async () => {
+    const zero = { views: 0, likes: 0, comments: 0, shares: 0, engagements: 0, engagement_rate: 0 };
+    const empty = { platforms: {}, totals: zero, platform_totals: {}, blocked_platforms: [], checks: 0, last_checked_at: null, series: [] };
+    await withMockServer(
+      (req) => ({
+        json: {
+          data: req.url.includes("/77")
+            ? { post_id: "77", ...empty, post: null }
+            : { post_id: "43", ...empty, post: { id: "43", type: "post", text: "", published_at: null, app_url: "https://app.omnisocials.com/posts/43" } },
+        },
+      }),
+      async (baseUrl) => {
+        const fresh = await run(["analytics:post", "43", "--api-key", MOCK_KEY, "--base-url", baseUrl]);
+        expect(fresh.exitCode).toBe(0);
+        expect(fresh.stdout).toContain('Post: "(no text)" (post)');
+        expect(fresh.stdout).toContain("No analytics collected yet.");
+        expect(fresh.stdout).toContain("the first check runs within about 2 hours");
+        const none = await run(["analytics:post", "77", "--api-key", MOCK_KEY, "--base-url", baseUrl]);
+        expect(none.exitCode).toBe(0);
+        expect(none.stdout).toContain("No post 77 in this workspace.");
+      }
+    );
+  });
+
   it("help lists the discord channel and flags", async () => {
     const { stdout, exitCode } = await run(["--help"]);
     expect(exitCode).toBe(0);
-    expect(stdout).toContain("OmniSocials CLI v1.46.0");
+    expect(stdout).toContain("OmniSocials CLI v1.47.0");
     expect(stdout).toContain("discord (a channel, posted through its webhook)");
     expect(stdout).toContain("--discord-button");
     expect(stdout).toContain("--discord-poll-json");
@@ -5279,6 +5366,133 @@ describe("Post tags (mock API)", () => {
         expect(calls[0].query.get("tag")).toBe("Tutorial");
         expect(stdout).toContain("Tag: Tutorial");
         expect(stdout).toContain("Total posts: 4");
+      }
+    );
+  });
+
+  // The overview of 2026-12-05: the numbers of the Analytics page, against the
+  // period before, with the followers and the top posts.
+  const overviewAnswer = () => ({
+    period: "30d",
+    start_date: "2026-11-06",
+    end_date: "2026-12-05",
+    current_date: "2026-12-05",
+    data: {
+      total_posts: 42,
+      total_platforms: 2,
+      total_engagement: 3811,
+      total_impressions: 92150,
+      average_engagement_rate: 4.14,
+      top_performing_platform: "instagram",
+      platform_breakdown: {
+        instagram: { posts: 18, total_engagement: 2410, total_impressions: 61200, average_engagement: 133.9, engagement_rate: 3.94 },
+        tiktok: { posts: 24, total_engagement: 1401, total_impressions: 30950, average_engagement: 58.4, engagement_rate: 4.53 },
+      },
+      totals: { posts: 42, impressions: 92150, reach: null, engagements: 3811, likes: 2950, comments: 410, shares: 260, saves: 140, clicks: 51, link_clicks: null, video_views: 40300, engagement_rate: 4.14 },
+      previous_period: {
+        start_date: "2026-10-07",
+        end_date: "2026-11-05",
+        totals: { posts: 40, impressions: 0, reach: null, engagements: 3020, likes: 0, comments: 0, shares: 0, saves: 0, clicks: 0, link_clicks: null, video_views: 0, engagement_rate: 3.76 },
+      },
+      followers: { total: 12840, change: 312, previous_change: -20 },
+      series: [{ date: "2026-11-06", posts: 2, impressions: 3400, reach: null, engagements: 112, engagement_rate: 3.29, followers: 12540, followers_change: 12 }],
+      top_posts: [
+        {
+          id: "4218907",
+          source: "omnisocials",
+          published_at: "2026-11-18T23:30:00.000Z",
+          type: "reel",
+          text: "Five layouts\u001b[31m for a calm feed",
+          channels: ["instagram", "tiktok"],
+          picture: null,
+          video: true,
+          video_url: null,
+          impressions: 18200,
+          engagements: 960,
+          engagement_rate: 5.27,
+          app_url: "https://app.omnisocials.com/posts/4218907?ref=mcp",
+          post_url: null,
+        },
+        {
+          id: "outside-77",
+          source: "outside",
+          published_at: "2026-11-20T10:00:00.000Z",
+          type: "post",
+          text: "",
+          channels: ["instagram"],
+          picture: null,
+          video: false,
+          impressions: 9000,
+          engagements: 80,
+          engagement_rate: 0.89,
+          app_url: "https://app.omnisocials.com/analytics/outside-posts/77?ref=mcp",
+          post_url: "https://www.instagram.com/p/example/",
+        },
+      ],
+      timezone: "Europe/Amsterdam",
+      outside_posts_included: true,
+    },
+  });
+
+  it("analytics:overview prints the change against the period before, the followers and the top posts", async () => {
+    await withMockServer(
+      () => ({ json: overviewAnswer() }),
+      async (baseUrl, calls) => {
+        const { stdout, exitCode } = await run(["analytics:overview", "--timezone", "Europe/Amsterdam", ...auth(baseUrl)]);
+        expect(exitCode).toBe(0);
+        expect(calls[0].query.get("timezone")).toBe("Europe/Amsterdam");
+        expect(calls[0].query.has("include_outside_posts")).toBe(false);
+        expect(stdout).toContain("Period: 2026-11-06 to 2026-12-05 (30d), days in Europe/Amsterdam");
+        expect(stdout).toContain("Period before: 2026-10-07 to 2026-11-05");
+        expect(stdout).toContain("Posts made outside OmniSocials: counted");
+        expect(stdout).toContain("Total posts: 42 (period before 40, +5.0%)");
+        expect(stdout).toContain("Total impressions: 92150 (period before 0, new)");
+        expect(stdout).not.toContain("Reach:");
+        expect(stdout).toContain("Total engagements: 3811 (period before 3020, +26.2%)");
+        expect(stdout).toContain("Avg engagement rate: 4.14% (period before 3.76%, +0.38 pt)");
+        expect(stdout).toContain("Followers: 12840 (+312 in the period, -20 in the period before)");
+        expect(stdout).toContain("  instagram: 18 posts, 61200 impressions, 2410 engagements, 3.94%");
+        // 23:30 UTC on 18 Nov is 19 Nov in Amsterdam.
+        expect(stdout).toContain("  1. post 4218907, 2026-11-19, reel on instagram, tiktok: 18200 impressions, 960 engagements, 5.27%");
+        expect(stdout).toContain('     "Five layouts [31m for a calm feed"');
+        expect(stdout).not.toContain("\u001b");
+        expect(stdout).toContain("  2. made outside OmniSocials (outside-77), 2026-11-20, post on instagram");
+        expect(stdout).toContain("     (no text)");
+        expect(stdout).toContain("https://app.omnisocials.com/analytics/outside-posts/77?ref=mcp");
+        expect(stdout).toContain("One value per day (1 days): --json | jq '.data.series'");
+      }
+    );
+  });
+
+  it("analytics:overview --no-outside-posts and --time-zone go to the API; a bad zone or a value on the switch is refused first", async () => {
+    await withMockServer(
+      () => ({ json: { ...overviewAnswer(), data: { ...overviewAnswer().data, outside_posts_included: false } } }),
+      async (baseUrl, calls) => {
+        const ok = await run(["analytics:overview", "--no-outside-posts", "--time-zone", "America/New_York", ...auth(baseUrl)]);
+        expect(ok.exitCode).toBe(0);
+        expect(calls[0].query.get("include_outside_posts")).toBe("false");
+        expect(calls[0].query.get("timezone")).toBe("America/New_York");
+        expect(ok.stdout).toContain("Posts made outside OmniSocials: not counted");
+
+        const badZone = await run(["analytics:overview", "--timezone", "Mars/Base", ...auth(baseUrl)]);
+        expect(badZone.exitCode).not.toBe(0);
+        expect(badZone.stderr).toContain("--timezone must be an IANA time zone");
+
+        const withValue = await run(["analytics:overview", "--no-outside-posts", "yes", ...auth(baseUrl)]);
+        expect(withValue.exitCode).not.toBe(0);
+        expect(withValue.stderr).toContain("--no-outside-posts takes no value");
+        expect(calls).toHaveLength(1);
+      }
+    );
+  });
+
+  it("analytics:overview shows the API's invalid_timezone error", async () => {
+    await withMockServer(
+      () => ({ status: 400, json: { error: { code: "invalid_timezone", message: "Unknown timezone." } } }),
+      async (baseUrl) => {
+        const { stderr, exitCode } = await run(["analytics:overview", ...auth(baseUrl)]);
+        expect(exitCode).not.toBe(0);
+        expect(stderr).toContain("Error [invalid_timezone]: Unknown timezone.");
       }
     );
   });

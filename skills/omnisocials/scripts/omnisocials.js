@@ -8,7 +8,7 @@ const readline = require("node:readline");
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const VERSION = "1.46.0";
+const VERSION = "1.47.0";
 const DEFAULT_BASE_URL = "https://api.omnisocials.com/v1";
 // Channel identifiers accepted by --channels. "linkedin" is a personal profile;
 // "linkedin_page" is a company page (both can be connected to one workspace and
@@ -4158,15 +4158,31 @@ async function cmdAnalyticsPost(config, flags, positional) {
     console.log(`Analytics for Post ${data.post_id || id}`);
     console.log("─".repeat(40));
 
+    // Since 2026-12-05 the API also gives the post page's numbers: the post,
+    // `totals` (per channel part the highest value of every check) and
+    // `series` (one entry per check, oldest first). An older API has no
+    // `totals`: then the per-platform sums below, as before.
+    const pageNumbers = data.totals && typeof data.totals === "object";
+    if (pageNumbers && data.post === null && !entries.length) {
+      console.log(`No post ${data.post_id || id} in this workspace.`);
+      return;
+    }
+    if (pageNumbers && data.post) printPostResultsPost(data.post);
+
     if (!entries.length) {
       console.log(
-        "No analytics collected yet. Stats are fetched periodically after publishing; check back in a few hours."
+        "No analytics collected yet. Stats are fetched periodically after publishing (the first check runs within about 2 hours); check back later."
       );
       return;
     }
 
+    if (pageNumbers) {
+      printPostResultsNumbers(data);
+      printPerPlatformMetrics(entries);
+      return;
+    }
+
     const totals = { impressions: 0, engagements: 0, likes: 0, comments: 0, shares: 0 };
-    const perPlatform = [];
     for (const [platform, entry] of entries) {
       const m = (entry && entry.metrics) || {};
       const impressions = getImpressions(platform, m);
@@ -4179,7 +4195,6 @@ async function cmdAnalyticsPost(config, flags, positional) {
       totals.likes += likes;
       totals.comments += comments;
       totals.shares += shares;
-      perPlatform.push({ platform, metrics: m, engagements });
     }
 
     console.log(`Impressions: ${totals.impressions}`);
@@ -4187,15 +4202,93 @@ async function cmdAnalyticsPost(config, flags, positional) {
     console.log(`Likes: ${totals.likes}`);
     console.log(`Comments: ${totals.comments}`);
     console.log(`Shares: ${totals.shares}`);
-    console.log("\nPer-platform (every metric the platform reported):");
-    for (const p of perPlatform) {
-      const parts = metricRows(p.metrics).map(([label, n]) => `${n} ${label}`);
-      const retention = retentionSummary(p.metrics.retention_curve);
-      const still = retention ? `\n    still watching: ${retention}` : "";
-      const note = typeof p.metrics.note === "string" ? `\n    note: ${p.metrics.note}` : "";
-      console.log(`  ${p.platform}: ${parts.join(", ") || "no metrics"}${still}${note}`);
-    }
+    printPerPlatformMetrics(entries);
   });
+}
+
+// "2026-12-02 09:00 UTC", the form the MCP tools use.
+function utcMinute(iso) {
+  const t = new Date(iso);
+  return Number.isNaN(t.getTime()) ? "unknown" : `${t.toISOString().replace("T", " ").slice(0, 16)} UTC`;
+}
+
+// The post of GET /analytics/posts/:id: its caption is the account's own
+// text, quoted as data (SKILL.md safety rule 12).
+function printPostResultsPost(post) {
+  const type = String(post.type || "post").replace(/[^a-z0-9_ -]/gi, "");
+  const when = post.published_at ? `, published ${utcMinute(post.published_at)}` : "";
+  console.log(`Post: ${quoteOutside(post.text || "(no text)", 160)} (${type}${when})`);
+  if (typeof post.app_url === "string" && /^https:\/\//.test(post.app_url)) console.log(post.app_url);
+}
+
+// The post page's numbers: the totals with the change since the check
+// before, the checks (the last 5), and the channels whose views are unknown.
+const POST_RESULT_KEYS = [
+  ["views", "Views"],
+  ["likes", "Likes"],
+  ["comments", "Comments"],
+  ["shares", "Shares"],
+  ["engagements", "Engagements"],
+];
+function printPostResultsNumbers(data) {
+  const t = data.totals || {};
+  const series = Array.isArray(data.series) ? data.series : [];
+  const prev = series.length >= 2 ? series[series.length - 2] : null;
+  for (const [key, label] of POST_RESULT_KEYS) {
+    const n = Number(t[key]) || 0;
+    const since = prev ? ` (${signedCount(n - (Number(prev[key]) || 0))} since the check before)` : "";
+    console.log(`${label}: ${n}${since}`);
+  }
+  const rate = Number(t.engagement_rate) || 0;
+  const rateSince = prev ? ` (${signedPoints(rate - (Number(prev.engagement_rate) || 0))} since the check before)` : "";
+  console.log(`Engagement rate: ${rate.toFixed(2)}%${rateSince}`);
+
+  const checks = Number(data.checks) || series.length;
+  if (checks) {
+    console.log(`Checked ${checks} time${checks === 1 ? "" : "s"}, last at ${utcMinute(data.last_checked_at)}.`);
+  }
+  const blocked = Array.isArray(data.blocked_platforms) ? data.blocked_platforms.map(String) : [];
+  if (blocked.length) {
+    console.log(
+      `${blocked.join(", ")}: views are missing (not 0) because the connection lacks the permission to read them; reconnect to fix it. The engagement rate leaves ${blocked.length === 1 ? "it" : "them"} out.`
+    );
+  }
+  if (series.length) {
+    const shown = series.slice(-5);
+    console.log(`\nChecks (the last ${shown.length} of ${checks}):`);
+    const rows = [["Checked", "Views", "Likes", "Comments", "Shares", "Rate"]].concat(
+      shown.map((c) => [
+        utcMinute(c.checked_at),
+        String(Number(c.views) || 0),
+        String(Number(c.likes) || 0),
+        String(Number(c.comments) || 0),
+        String(Number(c.shares) || 0),
+        `${(Number(c.engagement_rate) || 0).toFixed(2)}%`,
+      ])
+    );
+    const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
+    for (const r of rows) {
+      console.log(`  ${r.map((cell, i) => (i === 0 ? cell.padEnd(widths[i]) : cell.padStart(widths[i]))).join("  ")}`);
+    }
+    if (checks > shown.length) console.log("  Every check: --json | jq '.data.series'");
+  }
+}
+
+function signedPoints(n) {
+  const v = Math.round((Number(n) || 0) * 100) / 100;
+  return `${v > 0 ? "+" : ""}${v.toFixed(2)} pt`;
+}
+
+function printPerPlatformMetrics(entries) {
+  console.log("\nPer-platform (every metric the platform reported):");
+  for (const [platform, entry] of entries) {
+    const m = (entry && entry.metrics) || {};
+    const parts = metricRows(m).map(([label, n]) => `${n} ${label}`);
+    const retention = retentionSummary(m.retention_curve);
+    const still = retention ? `\n    still watching: ${retention}` : "";
+    const note = typeof m.note === "string" ? `\n    note: ${m.note}` : "";
+    console.log(`  ${platform}: ${parts.join(", ") || "no metrics"}${still}${note}`);
+  }
 }
 
 async function cmdAnalyticsPosts(config, flags, positional) {
@@ -4309,32 +4402,132 @@ async function cmdAnalyticsRefresh(config, flags, positional) {
   });
 }
 
+// analytics:overview: the numbers of the Analytics page in the app (API since
+// 2026-12-05): the posts published in the period with their latest
+// statistics, on the calendar days of --timezone (default: the person's
+// OmniSocials setting, else UTC, decided by the API), against the equally
+// long period before, with the followers and the top posts. Posts made
+// outside OmniSocials count unless --no-outside-posts (a --tag filter always
+// leaves them out). An answer without the new fields prints the old lines.
+const OVERVIEW_PERIODS = ["7d", "30d", "90d"];
+
+// The change against the period before: "+12.5%", "-3.0%", "new" (nothing
+// before), "0%" (nothing in either).
+function changeAgainst(cur, prev) {
+  const c = Number(cur) || 0;
+  const p = Number(prev);
+  if (!Number.isFinite(p) || p === 0) return c ? "new" : "0%";
+  const v = ((c - p) / Math.abs(p)) * 100;
+  return `${v > 0 ? "+" : ""}${Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1)}%`;
+}
+
+function signedCount(n) {
+  const v = Number(n) || 0;
+  return `${v > 0 ? "+" : ""}${v}`;
+}
+
 async function cmdAnalyticsOverview(config, flags) {
   const tag = flags.tag !== undefined ? parseTagFilter("--tag", flags.tag) : undefined;
-  const result = await apiRequest(config, "GET", "/analytics/overview", undefined, {
+  const query = {
     period: flags.period,
     start_date: flags["start-date"],
     end_date: flags["end-date"],
     // --tag: only the posts with any of these tags.
     tag,
-  });
+  };
+  // --timezone (also --time-zone, the spelling of automations:results). Without
+  // it the API uses the person's OmniSocials setting, as the app does.
+  const tzFlag = flags.timezone !== undefined ? "timezone" : flags["time-zone"] !== undefined ? "time-zone" : null;
+  if (tzFlag) query.timezone = parseTimeZone(`--${tzFlag}`, flags[tzFlag]);
+  if (flags["no-outside-posts"] !== undefined) {
+    if (flags["no-outside-posts"] !== true) {
+      exitWithError("--no-outside-posts takes no value: it leaves out the posts made outside OmniSocials");
+    }
+    query.include_outside_posts = "false";
+  }
+
+  const result = await apiRequest(config, "GET", "/analytics/overview", undefined, query);
 
   handleResult(result, flags, (data) => {
     // `period` and the resolved date range live at the top level of the
     // response, not inside `data` (the summary). The summary uses singular
     // `total_engagement` (not `total_engagements`).
+    const d = data || {};
     console.log("Analytics Overview");
     console.log("─".repeat(40));
-    console.log(`Period: ${result.period || data.period || "custom"}`);
+    const range = result.start_date && result.end_date ? `${result.start_date} to ${result.end_date}` : null;
+    const label = result.period || d.period || "custom";
+    const periodLine = range && range !== label ? `${range}${OVERVIEW_PERIODS.includes(label) ? ` (${label})` : ""}` : label;
+    console.log(`Period: ${periodLine}${d.timezone ? `, days in ${d.timezone}` : ""}`);
     if (tag) console.log(`Tag: ${tag.split(",").join(", ")} (posts with any of these tags)`);
-    console.log(`Total posts: ${data.total_posts ?? "N/A"}`);
-    console.log(`Total impressions: ${data.total_impressions ?? "N/A"}`);
-    console.log(`Total engagements: ${data.total_engagement ?? "N/A"}`);
-    if (data.average_engagement_rate != null) {
-      console.log(`Avg engagement rate: ${Number(data.average_engagement_rate).toFixed(2)}%`);
+
+    const t = d.totals;
+    const prev = d.previous_period && d.previous_period.totals;
+    if (t && prev) {
+      if (d.previous_period.start_date) {
+        console.log(`Period before: ${d.previous_period.start_date} to ${d.previous_period.end_date}`);
+      }
+      if (typeof d.outside_posts_included === "boolean") {
+        console.log(
+          `Posts made outside OmniSocials: ${d.outside_posts_included ? "counted" : tag ? "not counted (a tag filter leaves them out)" : "not counted"}`
+        );
+      }
+      const row = (name, cur, before) => `${name}: ${cur ?? 0} (period before ${before ?? 0}, ${changeAgainst(cur, before)})`;
+      console.log(row("Total posts", t.posts, prev.posts));
+      console.log(row("Total impressions", t.impressions, prev.impressions));
+      if (t.reach != null) console.log(row("Reach", t.reach, prev.reach));
+      console.log(row("Total engagements", t.engagements, prev.engagements));
+      const rate = Number(t.engagement_rate) || 0;
+      const rateBefore = Number(prev.engagement_rate) || 0;
+      const pt = rate - rateBefore;
+      console.log(
+        `Avg engagement rate: ${rate.toFixed(2)}% (period before ${rateBefore.toFixed(2)}%, ${pt > 0 ? "+" : ""}${pt.toFixed(2)} pt)`
+      );
+      const f = d.followers;
+      if (f && f.total != null) {
+        console.log(`Followers: ${f.total} (${signedCount(f.change)} in the period, ${signedCount(f.previous_change)} in the period before)`);
+      }
+    } else {
+      console.log(`Total posts: ${d.total_posts ?? "N/A"}`);
+      console.log(`Total impressions: ${d.total_impressions ?? "N/A"}`);
+      console.log(`Total engagements: ${d.total_engagement ?? "N/A"}`);
+      if (d.average_engagement_rate != null) {
+        console.log(`Avg engagement rate: ${Number(d.average_engagement_rate).toFixed(2)}%`);
+      }
     }
-    if (data.top_performing_platform) {
-      console.log(`Top platform: ${data.top_performing_platform}`);
+    if (d.top_performing_platform) {
+      console.log(`Top platform: ${d.top_performing_platform}`);
+    }
+
+    const platforms = Object.entries(d.platform_breakdown || {}).sort(
+      (a, b) => (b[1].total_impressions || 0) - (a[1].total_impressions || 0)
+    );
+    if (platforms.length > 1) {
+      console.log("\nBy platform:");
+      for (const [platform, s] of platforms) {
+        console.log(
+          `  ${platform}: ${s.posts ?? 0} posts, ${s.total_impressions ?? 0} impressions, ${s.total_engagement ?? 0} engagements, ${(Number(s.engagement_rate) || 0).toFixed(2)}%`
+        );
+      }
+    }
+
+    const top = Array.isArray(d.top_posts) ? d.top_posts : [];
+    if (top.length) {
+      console.log("\nTop posts (most impressions):");
+      top.forEach((p, i) => {
+        const where = (Array.isArray(p.channels) ? p.channels : []).join(", ");
+        const what = p.source === "outside" ? `made outside OmniSocials (${p.id})` : `post ${p.id}`;
+        const day = p.published_at ? dayIn(p.published_at, d.timezone || "UTC") : "?";
+        console.log(
+          `  ${i + 1}. ${what}, ${day}, ${p.type || "post"} on ${where || "?"}: ${p.impressions ?? 0} impressions, ${p.engagements ?? 0} engagements, ${(Number(p.engagement_rate) || 0).toFixed(2)}%`
+        );
+        // The caption is the account's own text: one line, in quotes, as data.
+        console.log(`     ${p.text ? quoteOutside(p.text, 160) : "(no text)"}`);
+        if (p.app_url) console.log(`     ${p.app_url}`);
+      });
+    }
+    if (Array.isArray(d.series) && d.series.length) {
+      console.log(`\nOne value per day (${d.series.length} days): --json | jq '.data.series'`);
     }
   });
 }
@@ -5381,10 +5574,10 @@ ACCOUNTS
   accounts:x-statistics <id>     How often an X account's statistics are read, paid in credits [--posts full|light|off (5 checks, 2 checks, Off) --followers daily|weekly|off]; one flag or both (accounts:write + billing rights)
 
 ANALYTICS
-  analytics:post <id>            Get post analytics
+  analytics:post <id>            Get post analytics: the post page's numbers, the change since the last check, the checks
   analytics:posts <id,id,...>    Get analytics for up to 100 posts in one call (bulk)
   analytics:refresh <id>         Update now: check the X numbers of a published post now; half a credit a tweet (1 with a video or GIF), free when read today (UTC), max 5 a post a day
-  analytics:overview             Workspace analytics [--period --start-date --end-date --tag "<name or id,...>" (only posts with any of these tags)]
+  analytics:overview             The numbers of the Analytics page: the posts published in the period against the period before, followers, top platform, the top 5 posts [--period 7d|30d|90d (default 30d: today and the 29 days before) --start-date --end-date (at most 731 days) --timezone <IANA name> (default: your OmniSocials setting, else UTC) --no-outside-posts (count only posts made in OmniSocials) --tag "<name or id,...>" (only posts with any of these tags; leaves outside posts out)]
   analytics:accounts             Account analytics [--platform --date]
   analytics:best-times           Recommended posting slots [--platform (required) --timezone]
   analytics:tags                 Compare tags: per tag the posts, median impressions, engagement rate and how it did vs your normal (each post against its own channel's median) [--start-date --end-date (default last 90 days) --platform --min-posts <1-50> (default 5)]

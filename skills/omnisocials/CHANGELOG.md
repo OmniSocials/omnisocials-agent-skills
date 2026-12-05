@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.47.0 (2026-12-05)
+
+### Changed
+- **`analytics:post` prints the numbers of the post page in the app (API since 2026-12-05).** First the post: its caption (quoted, on one line), type, publish time and the link in the app. Then views, likes, comments, shares, engagements and the engagement rate, each with the change since the check before ("Views: 1000 (+200 since the check before)"), how many times OmniSocials checked the post and when last, the channels whose views the network held back ("views are missing (not 0)", reconnect to fix it), and a table of the last 5 checks; `--json | jq '.data.series'` gives every check. These are the post page's numbers: per channel part the highest value of every check, thread parts added up, the rate only over the channels that report views. The per-platform metric lines follow as before. A post without numbers yet shows the post and says the first check runs within about 2 hours; an id that is no post of the workspace says so. Against an API without these fields the CLI prints the per-platform sums as before.
+- **`analytics:overview` prints the numbers of the Analytics page in the app (API since 2026-12-05).** The API now counts the posts published in the period, each with its latest statistics, on the calendar days of a time zone. Before, it summed the statistics read in the period, also of older posts, so the totals did not match the app. `--period 30d` is now today and the 29 days before it (it was 31 days). The CLI prints the period with its time zone and the period before; each of posts, impressions, reach (when a network reports it), engagements and engagement rate with the number of the period before and the change (`Total impressions: 92150 (period before 80400, +14.6%)`, `new` when the period before had none); the followers with their change in both periods; whether posts made outside OmniSocials count; the top platform; one line per platform when there are two or more; and the top 5 posts by impressions (post id or `outside-<id>`, the day in the answer's time zone, type, channels, numbers, the first line of the caption in quotes with control characters removed, and the link in OmniSocials). `--json` prints the API answer, with `series` (one value per day). An API answer without the new fields prints the old lines.
+
+### Added
+- **`analytics:overview --timezone <IANA name>`** (also `--time-zone`): whose calendar days count, sent as `timezone`. Without it the API uses the time zone in the user's OmniSocials settings, else UTC, as the app does. The CLI refuses a name this machine does not know before it calls; the API answers `400 invalid_timezone` for a name it does not know.
+- **`analytics:overview --no-outside-posts`**: count only the posts made in OmniSocials, sent as `include_outside_posts=false` (the app's switch "Include posts made outside OmniSocials" off). By default posts made in the network's own app or another tool count. A `--tag` filter always leaves them out. The flag takes no value.
+- **SKILL.md**: the new numbers, both flags, a Common Actions row ("Why do my numbers differ from the app?"), an example, and the `invalid_timezone` and `invalid_date_range` errors; the `analytics:post` row names the post page's numbers and the checks.
+
 ## 1.46.0 (2026-12-01)
 
 ### Changed
