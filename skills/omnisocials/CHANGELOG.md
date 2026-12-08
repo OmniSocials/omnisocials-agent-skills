@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.48.1 (2026-12-08)
+
+### Fixed
+- **A YouTube hide is final (API since 2026-12-08).** YouTube cannot show a comment again once it is set to rejected, and it still answered OK to an unhide, so `inbox:hide <id> --unhide` printed "visible again" for a YouTube comment that stayed hidden. The API now answers `422 cannot_unhide` on YouTube, which the CLI prints as the error. No CLI code change: the help line, the command comment and SKILL.md now say `--unhide` does not work on YouTube, and SKILL.md tells the agent to confirm with the user before it hides a YouTube comment.
+
 ## 1.48.0 (2026-12-08)
 
 ### Added

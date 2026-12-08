@@ -8,7 +8,7 @@ const readline = require("node:readline");
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const VERSION = "1.48.0";
+const VERSION = "1.48.1";
 const DEFAULT_BASE_URL = "https://api.omnisocials.com/v1";
 // Channel identifiers accepted by --channels. "linkedin" is a personal profile;
 // "linkedin_page" is a company page (both can be connected to one workspace and
@@ -4927,7 +4927,8 @@ async function cmdInboxReply(config, flags, positional) {
 // Hide (or unhide with --unhide) a comment someone left on one of the user's
 // posts, as the post owner. Facebook, Instagram, TikTok, YouTube (hide = the
 // comment's moderation status set to rejected, which also pulls its replies
-// from public view) and Threads (incoming top-level replies only; nested
+// from public view; final: YouTube never shows it again, so --unhide answers
+// 422 cannot_unhide there) and Threads (incoming top-level replies only; nested
 // replies return not_hideable). Takes the message id from inbox:messages or
 // inbox:next, NOT the conversation id. Errors worth relaying: 403
 // reconnect_required (account connected without the moderation permission;
@@ -5605,7 +5606,7 @@ INBOX (Social Inbox: needs the opt-in inbox:read / inbox:write scopes)
   inbox:messages <conv-id>       Full message history for one conversation; comment threads print the post first [--limit --cursor]
   inbox:read <conv-id>           Mark a conversation's messages as read; also the durable skip for inbox:next (inbox:write)
   inbox:reply <conv-id>          Reply to a conversation [--text (required) --message-id <message-id> (the comment being answered; always pass it on comment threads) --mention-author (Facebook comments: tag the commenter, name first, clickable) --attachment-url --attachment-type --next] (inbox:write)
-  inbox:hide <message-id>        Hide a comment on your post (Facebook, Instagram, TikTok, YouTube, Threads); --unhide reverses it (inbox:write)
+  inbox:hide <message-id>        Hide a comment on your post (Facebook, Instagram, TikTok, YouTube, Threads); --unhide reverses it, not on YouTube (inbox:write)
   inbox:like <message-id>        Like a comment on your post as the Page/account (Facebook, LinkedIn Page, TikTok; Facebook: Like only); --unlike removes it (inbox:write)
   inbox:delete <message-id>      Delete a comment or one of your own replies from the platform (Facebook, Instagram; TikTok: own replies only); cannot be undone (inbox:write)
 
