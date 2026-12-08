@@ -8,7 +8,7 @@ const readline = require("node:readline");
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const VERSION = "1.47.0";
+const VERSION = "1.47.1";
 const DEFAULT_BASE_URL = "https://api.omnisocials.com/v1";
 // Channel identifiers accepted by --channels. "linkedin" is a personal profile;
 // "linkedin_page" is a company page (both can be connected to one workspace and
@@ -5675,7 +5675,7 @@ PLATFORM FLAGS
   --instagram-video-volume       Video's own audio volume 0-100 (0 = music-only reel)
   --instagram-trial-reel         Publish as a Trial Reel: non-followers see it first (reels only; needs ~1,000+ followers, Meta-gated at publish)
   --instagram-trial-graduation-strategy  Trial Reel graduation: MANUAL (default) or SS_PERFORMANCE (auto-share if it performs well)
-  --instagram-first-comment      Auto first comment on the post/reel (great for hashtags; not for stories)
+  --instagram-first-comment      Auto first comment on the post/reel (great for hashtags; on a story: the first slide)
   --facebook-first-comment       Auto first comment on the Facebook Page post (Page posts only)
   --linkedin-first-comment       Auto first comment on the LinkedIn profile post (e.g. link in first comment)
   --linkedin-page-first-comment  Auto first comment on the LinkedIn company page post

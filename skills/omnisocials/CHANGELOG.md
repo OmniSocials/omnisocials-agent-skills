@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.47.1 (2026-12-08)
+
+### Changed
+- **`--instagram-first-comment` works on a story (API since 2026-12-08).** On `--type story` the comment goes on the story's first slide; before, the API stored it and posted nothing. The help text and the flag table say so.
+
 ## 1.47.0 (2026-12-05)
 
 ### Changed

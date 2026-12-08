@@ -441,7 +441,7 @@ Posts the given text as the first comment automatically, right after the post pu
 
 | Flag | Description |
 |---|---|
-| `--instagram-first-comment` | First comment on the Instagram post/reel (max 2200 chars) |
+| `--instagram-first-comment` | First comment on the Instagram post, reel or story (max 2200 chars; on a story it goes on the first slide) |
 | `--facebook-first-comment` | First comment on the Facebook post. **Page posts only** (the API cannot comment on personal profiles) |
 | `--linkedin-first-comment` | First comment on the LinkedIn profile post (max 1250 chars). Handy for "link in first comment" |
 | `--linkedin-page-first-comment` | First comment on the LinkedIn company page post (max 1250 chars) |
