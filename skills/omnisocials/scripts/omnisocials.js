@@ -8,7 +8,7 @@ const readline = require("node:readline");
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const VERSION = "1.47.1";
+const VERSION = "1.48.0";
 const DEFAULT_BASE_URL = "https://api.omnisocials.com/v1";
 // Channel identifiers accepted by --channels. "linkedin" is a personal profile;
 // "linkedin_page" is a company page (both can be connected to one workspace and
@@ -1037,6 +1037,9 @@ function buildAutomationBody(flags, { partial = false } = {}) {
 // (`actions.follow_gate`); on a setup for both channels only the Instagram
 // automation asks, the Facebook one sends at once. The setup is sent whole,
 // so posts:update without --dm-follow-first switches Follow first off.
+// --dm-button-title + --dm-button-url put the counted link button under the
+// DM (`actions.dm.button`, API since 2026-12-08); posts:update without them
+// keeps each automation's stored button, --no-dm-button removes it.
 // posts:update --no-dm sends null, which removes it.
 // Returns undefined when no flag was given, so the key stays out of the body.
 const POST_DM_FLAGS = [
@@ -1052,6 +1055,7 @@ const POST_DM_FLAGS = [
   "dm-follow-button",
   "dm-not-following-text",
   "dm-not-following-button",
+  ...DM_BUTTON_FLAGS,
 ];
 function buildPostCommentDm(flags) {
   const given = POST_DM_FLAGS.filter((f) => flags[f] !== undefined);
@@ -1081,6 +1085,16 @@ function buildPostCommentDm(flags) {
   }
   const followGate = buildFollowGate(flags, { switchFlag: "dm-follow-first", names: POST_FOLLOW_FLAGS });
   if (followGate) actions.follow_gate = followGate;
+  // A post's automation runs on Instagram or Facebook, never X.
+  const dmButton = buildDmButton(flags, { platform: undefined });
+  if (dmButton !== undefined) {
+    if (dmButton && actions.dm.text.length > DM_TEXT_WITH_BUTTON_MAX) {
+      exitWithError(
+        `A DM with a link button can hold ${DM_TEXT_WITH_BUTTON_MAX} characters, Meta's limit for a message with a button (--dm-message has ${actions.dm.text.length}).`
+      );
+    }
+    actions.dm.button = dmButton;
+  }
   const automation = { trigger, actions };
   if (flags["dm-max-sends"] !== undefined || flags["dm-stop-at"] !== undefined) {
     automation.limits = {};
@@ -5642,6 +5656,9 @@ POST OPTIONS (for posts:create / posts:create-and-publish / posts:update)
   --dm-follow-button "<label>"   Follow first: its button (max 20 chars; default "Send me the link")
   --dm-not-following-text ".."   Follow first: the DM to someone who does not follow yet (max 640 chars; default "Almost there! Follow us first, then tap the button again.")
   --dm-not-following-button ".." Follow first: its button (max 20 chars; default "I follow now")
+  --dm-button-title "<label>"    Comment to DM: a link button under the DM (max 20 chars), with --dm-button-url; taps are counted (automations:results). The DM then holds 640 chars
+  --dm-button-url <https://...>  Comment to DM: the address the button opens (https:// only, max 900 chars)
+  --no-dm-button                 posts:update: remove the DM's link button (without the button flags the stored button stays)
   --no-dm                        posts:update only: remove the post's comment-to-DM automation
   --location-id <id>             Instagram place tag (from locations:search)
   --threads-location-id <id>     Threads place tag (from locations:search --platform threads; "null" clears on update)

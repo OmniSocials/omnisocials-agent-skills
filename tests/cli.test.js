@@ -682,7 +682,7 @@ describe("CLI basics", () => {
   it("help lists the discord channel and flags", async () => {
     const { stdout, exitCode } = await run(["--help"]);
     expect(exitCode).toBe(0);
-    expect(stdout).toContain("OmniSocials CLI v1.47.1");
+    expect(stdout).toContain("OmniSocials CLI v1.48.0");
     expect(stdout).toContain("discord (a channel, posted through its webhook)");
     expect(stdout).toContain("--discord-button");
     expect(stdout).toContain("--discord-poll-json");
@@ -3505,6 +3505,59 @@ describe("Comment-to-DM automations (mock API)", () => {
         const without = await run(["posts:create", "--text", "Plain post", "--api-key", MOCK_KEY, "--base-url", baseUrl]);
         expect(without.exitCode).toBe(0);
         expect(calls[1].body).not.toHaveProperty("comment_dm_automation");
+      }
+    );
+  });
+
+  it("posts:create sends --dm-button-title + --dm-button-url as actions.dm.button; posts:update --no-dm-button sends null; checks before the call", async () => {
+    await withMockServer(
+      () => ({ status: 201, json: { data: { id: "p1", status: "scheduled" } } }),
+      async (baseUrl, calls) => {
+        const base = ["--channels", "instagram,facebook", "--dm-keywords", "guide", "--api-key", MOCK_KEY, "--base-url", baseUrl];
+        const created = await run([
+          "posts:create",
+          "--text",
+          "Comment GUIDE",
+          ...base,
+          "--dm-message",
+          "Here is the guide",
+          "--dm-platforms",
+          "instagram,facebook",
+          "--dm-button-title",
+          "Get the guide",
+          "--dm-button-url",
+          "https://example.com/guide",
+        ]);
+        expect(created.exitCode).toBe(0);
+        expect(calls[0].body.comment_dm_automation).toEqual({
+          trigger: { keywords: ["guide"], match: "word" },
+          actions: { dm: { text: "Here is the guide", button: { title: "Get the guide", url: "https://example.com/guide" } } },
+          platforms: ["instagram", "facebook"],
+        });
+
+        const removed = await run(["posts:update", "p1", ...base, "--dm-message", "Here is the guide", "--no-dm-button"]);
+        expect(removed.exitCode).toBe(0);
+        expect(calls[1].body.comment_dm_automation.actions.dm).toEqual({ text: "Here is the guide", button: null });
+
+        const kept = await run(["posts:update", "p1", ...base, "--dm-message", "New text"]);
+        expect(kept.exitCode).toBe(0);
+        expect(calls[2].body.comment_dm_automation.actions.dm).toEqual({ text: "New text" });
+
+        const half = await run(["posts:create", "--text", "x", ...base, "--dm-message", "Hi", "--dm-button-title", "Go"]);
+        expect(half.exitCode).not.toBe(0);
+        expect(half.stderr).toContain("needs both --dm-button-title");
+
+        const http = await run(["posts:create", "--text", "x", ...base, "--dm-message", "Hi", "--dm-button-title", "Go", "--dm-button-url", "http://example.com"]);
+        expect(http.exitCode).not.toBe(0);
+
+        const long = await run(["posts:create", "--text", "x", ...base, "--dm-message", "a".repeat(641), "--dm-button-title", "Go", "--dm-button-url", "https://example.com"]);
+        expect(long.exitCode).not.toBe(0);
+        expect(long.stderr).toContain("A DM with a link button can hold 640 characters");
+
+        const alone = await run(["posts:update", "p1", "--no-dm-button", "--api-key", MOCK_KEY, "--base-url", baseUrl]);
+        expect(alone.exitCode).not.toBe(0);
+        expect(alone.stderr).toContain("--dm-message");
+        expect(calls.length).toBe(3);
       }
     );
   });

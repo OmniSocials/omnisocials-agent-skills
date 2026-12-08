@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.48.0 (2026-12-08)
+
+### Added
+- **`--dm-button-title` and `--dm-button-url` on `posts:create`, `posts:create-and-publish` and `posts:update` (API since 2026-12-08).** Next to `--dm-message` they put the counted link button under the DM of the post's comment-to-DM (`comment_dm_automation.actions.dm.button`), as on `automations:create`: title up to 20 characters, https:// only, up to 900 characters, and with a button the DM holds 640 characters (the CLI checks this before the call). `posts:update` without them keeps each automation's stored button; `--no-dm-button` removes it. Before, the API dropped a button sent on a post.
+
+### Changed
+- **X takes up to 20 images per post (API since 2026-12-08).** No CLI code change: `--media-urls` and `--media-ids` on X now go up to 20 images (one video or GIF as before), also per X thread part. `--media-urls` stays at 10 files per request; for more, upload first and pass `--media-ids`.
+- **Bluesky takes up to 10 images, Threads thread parts up to 20 media (API since 2026-12-08).** No CLI code change. The media caps line in SKILL.md now says X 20, Threads 20, Bluesky 10 (5 or more post as a gallery), Instagram, Telegram and Discord 10, Mastodon 4, also per thread part; before it said 4 for X and Bluesky and 10 for Threads.
+
 ## 1.47.1 (2026-12-08)
 
 ### Changed
