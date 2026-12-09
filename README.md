@@ -43,7 +43,7 @@ Ask your AI agent things like:
 
 ## Commands
 
-70 commands covering the full v1 API:
+83 commands covering the full v1 API:
 
 | Category | Commands |
 |----------|----------|
@@ -53,7 +53,9 @@ Ask your AI agent things like:
 | **Media** | `media:list`, `media:upload`, `media:upload-base64`, `media:check`, `media:delete` |
 | **Folders** | `folders:list`, `folders:create` |
 | **Hashtag sets** | `hashtag-sets:list`, `hashtag-sets:create`, `hashtag-sets:update`, `hashtag-sets:delete` |
-| **Automations (comment to DM)** | `automations:list`, `automations:get`, `automations:create`, `automations:update`, `automations:delete`, `automations:events` |
+| **Saved texts** | `saved-texts:list`, `saved-texts:get`, `saved-texts:create`, `saved-texts:update`, `saved-texts:delete` |
+| **Calendar notes and manual posts** | `notes:list`, `notes:get`, `notes:create`, `notes:update`, `notes:posted`, `notes:delete` |
+| **Automations (comment to DM)** | `automations:list`, `automations:get`, `automations:create`, `automations:update`, `automations:delete`, `automations:events`, `automations:results`, `automations:story` |
 | **Accounts** | `accounts:list`, `accounts:get`, `accounts:x-statistics` |
 | **Locations & audio** | `locations:search`, `audio:search` |
 | **Pinterest products** | `pinterest:products`, `pinterest:validate` |
@@ -75,6 +77,8 @@ Ask your AI agent things like:
 - **Analytics**: Post-level, bulk, the workspace overview (the numbers of the Analytics page against the period before, with followers and the top posts; `--timezone`, `--no-outside-posts`), account-level metrics, and best posting times
 - **Post tags**: label posts by hook or format (`--tags`, `tags:apply` for older posts in bulk) and compare the tags against your normal, fair across channels (`analytics:tags`)
 - **Social inbox**: Read and reply to DMs, comments, and mentions
+- **Saved texts**: first comments and DMs saved under a name (the Saved menu in the app), to copy into a post, an automation or an inbox reply (`saved-texts:*`)
+- **Manual posts**: plan a post the team makes by hand (a Story with a poll, a WhatsApp status, a Reddit post) on the calendar with its networks, format and time; the app's bell rings at the time, OmniSocials never publishes it, and `notes:posted` marks it as live (`notes:*`, also plain calendar notes)
 - **Comment to DM**: answer a keyword in an Instagram or Facebook Page comment with a DM, once per person, with a public reply under the comment; on a new post (`--dm-keywords`, `--dm-message`) or an existing one (`automations:create`), with the activity per person (`automations:events`). On Instagram, Follow first (`--follow-first on`) sends the link only after the person follows the account. A follow-up (`--follow-up-text`, Instagram and Facebook) sends one more DM 1 to 23 hours after the answer. A link button under the DM (`--dm-button-title`, `--dm-button-url`) counts taps, and `automations:results` shows each step with its rate (got the DM, tapped the link, wrote back) per period. On X (`--platform x`) an automation answers a keyword in a DM to the account
 - **Approvals**: Send a post through an approval workflow, approve or reject it, and read the review (who decided, the reason, the comments)
 - **X statistics on credits**: read the credit balance and each X account's estimate (`credits:get`), choose how often an X account's posts are checked and its followers counted (`accounts:x-statistics`), and check one X post now (`analytics:refresh`)
