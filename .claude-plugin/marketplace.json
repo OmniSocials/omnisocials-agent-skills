@@ -1,6 +1,6 @@
 {
   "name": "omnisocials-skills",
-  "version": "1.2.31",
+  "version": "1.3.0",
   "description": "OmniSocials plugins for managing social media across 13 platforms from your IDE or terminal.",
   "owner": {
     "name": "OmniSocials"
@@ -8,7 +8,7 @@
   "plugins": [
     {
       "name": "omnisocials",
-      "description": "Manage social media across 13 platforms: create posts, stories, reels, threads, upload media, organize folders, view analytics, and configure webhooks.",
+      "description": "Learn a brand voice, plan a calendar, repurpose content, review performance and write launch campaigns from supplied material. Connect OmniSocials for analytics, scheduling and publishing across 13 platforms.",
       "source": "./"
     }
   ]

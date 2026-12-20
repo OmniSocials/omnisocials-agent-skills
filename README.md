@@ -1,19 +1,47 @@
 # OmniSocials Agent Skills
 
-AI agent skills for managing social media across 13 platforms (14 channels) via [OmniSocials](https://omnisocials.com). Give your AI agent the ability to create, schedule, and publish posts directly from your IDE or terminal.
+Five free social media skills for your AI assistant, plus an optional [OmniSocials](https://omnisocials.com) integration for live data, approvals and publishing. The five skills work from your notes, examples or exports. They need no account, credentials or scripts.
 
-Works with Claude Code, Cursor, Windsurf, GitHub Copilot, Codex, Gemini CLI, and many others.
+## Pick a skill
+
+[Browse examples and download the collection](https://omnisocials.com/skills), or open a skill below and paste its instructions into your assistant. Add your own material to get started. For repeated use, install the ones you want in an agent that supports SKILL.md.
+
+| Skill | Try asking |
+| --- | --- |
+| [Brand voice](skills/omnisocials-brand-voice/SKILL.md) | “Learn my writing style from these six posts. Rewrite this announcement and explain the edits.” |
+| [Content calendar](skills/omnisocials-content-calendar/SKILL.md) | “Plan three LinkedIn posts next week. Keep Wednesday clear and use only the photos we have.” |
+| [Content repurposer](skills/omnisocials-content-repurposer/SKILL.md) | “Turn this changelog into a short X thread and a LinkedIn walkthrough.” |
+| [Social media analyst](skills/omnisocials-analytics/SKILL.md) | “Compare organic click rates in this CSV and tell me what to test next.” |
+| [Launch campaign](skills/omnisocials-launch-campaign/SKILL.md) | “Write the announcement and follow-up for this limited beta. Flag anything that needs release approval.” |
+
+Install one skill in your project, for example the content calendar.
+
+```bash
+npx skills add OmniSocials/omnisocials-agent-skills --skill omnisocials-content-calendar
+```
+
+Install all five without the CLI.
+
+```bash
+npx skills add OmniSocials/omnisocials-agent-skills --skill omnisocials-brand-voice omnisocials-content-calendar omnisocials-content-repurposer omnisocials-analytics omnisocials-launch-campaign
+```
+
+To combine them, start with a voice guide, use it to repurpose a release note, then plan the week around the launch. Bring your results back to the analyst. You can paste the output from one step into the next.
+
+## Connect a workspace (optional)
+
+When you want your agent to read your own analytics or save approved posts to your calendar, [connect via MCP](https://omnisocials.com/agents) or use the CLI below. The CLI requires Node.js 18+ and an OmniSocials API key. Keep keys out of chat and source control.
 
 ## Supported Platforms
 
 Instagram, Facebook, LinkedIn (personal profile + company page), YouTube, TikTok, X (Twitter), Pinterest, Bluesky, Threads, Mastodon, Google Business, Telegram (channels and groups), Discord (channels)
 
-## Setup
+## CLI setup
 
 ### 1. Install the skill
 
 ```bash
-npx skills add OmniSocials/omnisocials-agent-skills
+npx skills add OmniSocials/omnisocials-agent-skills --skill omnisocials
 ```
 
 This installs the skill (including the CLI at `<skill-path>/scripts/omnisocials.js`) into your agent's skills directory. Alternatively, clone the repo and run the CLI from `skills/omnisocials/scripts/omnisocials.js` (the old `scripts/omnisocials.js` path still works as a shim).
@@ -99,7 +127,7 @@ Setup for other agents: [omnisocials.com/mcp](https://omnisocials.com/mcp). The 
 
 ## Claude Code and Grok Build plugin
 
-This repo is also an installable plugin marketplace for Claude Code and Grok Build. The plugin bundles the skill plus the hosted OmniSocials MCP server.
+This repo is also an installable plugin marketplace for Claude Code and Grok Build. The plugin bundles the five workflows, the CLI skill and the hosted OmniSocials MCP server.
 
 - **Claude Code:** `/plugin marketplace add OmniSocials/omnisocials-agent-skills`, then `/plugin install omnisocials@omnisocials-skills`.
 - **Grok Build:** `grok plugin install OmniSocials/omnisocials-agent-skills --trust`, or `grok plugin marketplace add OmniSocials/omnisocials-agent-skills` and install it from `/plugins`. It is not in xAI's official marketplace.

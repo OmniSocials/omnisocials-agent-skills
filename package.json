@@ -1,10 +1,11 @@
 {
   "name": "omnisocials-agent-skills",
-  "version": "1.49.0",
+  "version": "1.50.0",
   "private": true,
-  "description": "AI agent skills for managing social media across 13 platforms via OmniSocials",
+  "description": "Five free social media skills for AI agents and an optional CLI for managing 13 platforms through OmniSocials",
   "scripts": {
     "test": "vitest run",
+    "test:skills": "node scripts/check-skills.mjs",
     "test:watch": "vitest"
   },
   "devDependencies": {

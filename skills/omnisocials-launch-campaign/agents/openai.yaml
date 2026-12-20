@@ -1,0 +1,4 @@
+interface:
+  display_name: "Launch campaign"
+  short_description: "Draft a timed social campaign around a release"
+  default_prompt: "Use $omnisocials-launch-campaign to build a launch sequence from my release notes, including what has to be true before each post goes live."

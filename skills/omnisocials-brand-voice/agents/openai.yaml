@@ -1,0 +1,4 @@
+interface:
+  display_name: "Brand voice"
+  short_description: "Build a social voice guide from real posts"
+  default_prompt: "Use $omnisocials-brand-voice to learn how I write from these posts and show me a before-and-after rewrite."

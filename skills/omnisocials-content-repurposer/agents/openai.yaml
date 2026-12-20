@@ -1,0 +1,4 @@
+interface:
+  display_name: "Content repurposer"
+  short_description: "Turn one source into distinct posts for each channel"
+  default_prompt: "Use $omnisocials-content-repurposer to turn this article into a LinkedIn post and an X thread, keeping the facts intact."

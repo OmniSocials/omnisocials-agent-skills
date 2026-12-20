@@ -1,0 +1,4 @@
+interface:
+  display_name: "Social media analyst"
+  short_description: "Find what worked and design the next content test"
+  default_prompt: "Use $omnisocials-analytics to compare these posts, explain what the data supports and suggest one test for next week."

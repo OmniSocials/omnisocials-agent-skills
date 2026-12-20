@@ -1,0 +1,4 @@
+interface:
+  display_name: "Content calendar"
+  short_description: "Plan a week of posts around real constraints"
+  default_prompt: "Use $omnisocials-content-calendar to plan next week from my notes and show me the drafts before scheduling."
