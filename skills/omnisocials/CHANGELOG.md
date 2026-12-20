@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.50.0 (unreleased)
+## 1.50.0 (2026-12-20)
 
 - Added five standalone skills for brand voice, content calendars, repurposing, social analytics and launch campaigns. They work with pasted examples and exports. Connecting an account is optional.
 - Select the existing CLI with `--skill omnisocials` during installation. Its commands and configuration are unchanged.
