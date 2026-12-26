@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.50.1 (2026-12-26)
+
+Needs the API of 2026-12-26. Release only after it is live on main.
+
+### Changed
+- **An Instagram carousel takes up to 20 photos and videos (API since 2026-12-26).** No CLI code change: `--media-urls` and `--media-ids` on an Instagram post now go up to 20 items, photos and videos mixed; before it was 10. Stories stay at 1 to 10 slides.
+- **`--media-urls` takes up to 20 different files per request (API since 2026-12-26).** Before it was 10, so a longer carousel needed an upload first and `--media-ids`.
+- **SKILL.md**: the media caps line says Instagram 20, and the `--threads-thread` row says 20 items per part (it still said 10; Threads takes 20 since 2026-12-08).
+
 ## 1.50.0 (2026-12-20)
 
 - Added five standalone skills for brand voice, content calendars, repurposing, social analytics and launch campaigns. They work with pasted examples and exports. Connecting an account is optional.
