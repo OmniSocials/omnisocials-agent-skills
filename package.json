@@ -1,6 +1,6 @@
 {
   "name": "omnisocials-agent-skills",
-  "version": "1.50.1",
+  "version": "1.51.0",
   "private": true,
   "description": "Five free social media skills for AI agents and an optional CLI for managing 13 platforms through OmniSocials",
   "scripts": {

@@ -682,7 +682,7 @@ describe("CLI basics", () => {
   it("help lists the discord channel and flags", async () => {
     const { stdout, exitCode } = await run(["--help"]);
     expect(exitCode).toBe(0);
-    expect(stdout).toContain("OmniSocials CLI v1.50.1");
+    expect(stdout).toContain("OmniSocials CLI v1.51.0");
     expect(stdout).toContain("discord (a channel, posted through its webhook)");
     expect(stdout).toContain("--discord-button");
     expect(stdout).toContain("--discord-poll-json");
@@ -2532,6 +2532,59 @@ describe("Pinterest product tagging (mock API)", () => {
         expect(unverified.stdout).toContain(
           `Not checked (${PRODUCT_B}): Pinterest did not answer. The publish step is the final check.`
         );
+      }
+    );
+  });
+});
+
+describe("instagram:lookup", () => {
+  const found = {
+    data: {
+      username: "natgeo",
+      found: true,
+      account: { id: "17841400573960012", username: "natgeo", name: "National\r\nGeographic", profile_picture_url: "https://cdn.example.com/p.jpg" },
+      reason: null,
+    },
+  };
+  const lookup = (baseUrl, ...rest) => run(["instagram:lookup", ...rest, "--api-key", MOCK_KEY, "--base-url", baseUrl]);
+
+  it("requires a username", async () => {
+    const { stderr, exitCode } = await lookup("http://localhost:0");
+    expect(exitCode).not.toBe(0);
+    expect(stderr).toContain("Usage: omnisocials instagram:lookup <username>");
+  });
+
+  it("sends the username and prints the account, the name on one line", async () => {
+    await withMockServer(
+      () => ({ json: found }),
+      async (baseUrl, calls) => {
+        const { stdout, exitCode } = await lookup(baseUrl, "@NatGeo");
+        expect(exitCode).toBe(0);
+        expect(calls[0].method).toBe("GET");
+        expect(calls[0].path).toBe("/instagram/lookup");
+        expect(calls[0].query.get("username")).toBe("@NatGeo");
+        expect(stdout).toMatch(/^Found: @natgeo  National ?\s?Geographic$/m);
+        expect(stdout).toContain("Id: 17841400573960012");
+      }
+    );
+  });
+
+  it("not found prints the reason and exits 0, an error of the check exits 1", async () => {
+    const answers = [
+      { json: { data: { username: "some.person", found: false, account: null, reason: "Instagram gives the same answer for all of these." } } },
+      { status: 409, json: { error: { code: "facebook_not_connected", message: "The lookup runs through Facebook." } } },
+    ];
+    await withMockServer(
+      () => answers.shift(),
+      async (baseUrl) => {
+        const none = await lookup(baseUrl, "some.person");
+        expect(none.exitCode).toBe(0);
+        expect(none.stdout).toContain("Not found: @some.person. Instagram gives the same answer");
+
+        const failed = await lookup(baseUrl, "some.person");
+        expect(failed.exitCode).toBe(1);
+        expect(failed.stderr).toContain("Error [facebook_not_connected]");
+        expect(failed.stdout).not.toContain("Not found");
       }
     );
   });

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.51.0 (2026-12-28)
+
+Needs the API of 2026-12-28 (`GET /instagram/lookup`). Release only after it is live on main.
+
+### Added
+- **`instagram:lookup <username>` checks one exact Instagram username before you tag or mention it.** It prints the name, the id and a temporary picture link of the public business or creator account. "Not found" does not prove that the username is wrong: Instagram gives the same answer for a personal, private or age-restricted account. A check that could not run is an error, never "not found". The workspace needs its Instagram account and a Facebook login with the Page linked to it; 100 usernames an hour per workspace.
+
 ## 1.50.1 (2026-12-26)
 
 Needs the API of 2026-12-26. Release only after it is live on main.

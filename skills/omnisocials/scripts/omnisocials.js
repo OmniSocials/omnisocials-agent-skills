@@ -8,7 +8,7 @@ const readline = require("node:readline");
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const VERSION = "1.50.1";
+const VERSION = "1.51.0";
 const DEFAULT_BASE_URL = "https://api.omnisocials.com/v1";
 // Channel identifiers accepted by --channels. "linkedin" is a personal profile;
 // "linkedin_page" is a company page (both can be connected to one workspace and
@@ -4496,6 +4496,30 @@ async function cmdPinterestValidate(config, flags, positional) {
   });
 }
 
+// --- Instagram username check ---
+
+async function cmdInstagramLookup(config, flags, positional) {
+  const username = typeof flags.username === "string" ? flags.username : positional[0];
+  if (!username) {
+    exitWithError(
+      "Usage: omnisocials instagram:lookup <username>  (one exact Instagram username, with or without @)"
+    );
+  }
+
+  const result = await apiRequest(config, "GET", "/instagram/lookup", undefined, { username });
+  handleResult(result, flags, (data) => {
+    const { account } = data;
+    if (!account) {
+      console.log(`Not found: @${data.username}. ${data.reason}`);
+      return;
+    }
+    // The owner of the account writes the name.
+    console.log(`Found: @${account.username}${account.name ? `  ${oneLineOutside(account.name)}` : ""}`);
+    console.log(`  Id: ${account.id || "not given"}`);
+    if (account.profile_picture_url) console.log(`  Picture (temporary link): ${account.profile_picture_url}`);
+  });
+}
+
 // --- Audio (Instagram Reel music) ---
 
 async function cmdAudioSearch(config, flags, positional) {
@@ -6261,6 +6285,9 @@ PINTEREST
   pinterest:products             List the product Pins of the connected Pinterest account, to tag on a Pin [--source catalog|pins --product-group-id --bookmark --page-size]
   pinterest:validate <pin>       Check that a Pin ID or Pin link is a product Pin you can tag
 
+INSTAGRAM
+  instagram:lookup <username>    Check one exact Instagram username before you tag or mention it (business and creator accounts)
+
 AUDIO
   audio:search ["<song/artist>"] Instagram Reel music from Meta's licensed catalog; no query = trending [--type music|original_sound]
 
@@ -6529,6 +6556,7 @@ const COMMANDS = {
   "locations:search": { handler: cmdLocationsSearch },
   "pinterest:products": { handler: cmdPinterestProducts },
   "pinterest:validate": { handler: cmdPinterestValidate },
+  "instagram:lookup": { handler: cmdInstagramLookup },
   "audio:search": { handler: cmdAudioSearch },
   "accounts:list": { handler: cmdAccountsList },
   "accounts:get": { handler: cmdAccountsGet },

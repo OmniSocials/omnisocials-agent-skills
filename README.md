@@ -86,6 +86,7 @@ Ask your AI agent things like:
 | **Automations (comment to DM)** | `automations:list`, `automations:get`, `automations:create`, `automations:update`, `automations:delete`, `automations:events`, `automations:results`, `automations:story` |
 | **Accounts** | `accounts:list`, `accounts:get`, `accounts:x-statistics` |
 | **Locations & audio** | `locations:search`, `audio:search` |
+| **Instagram username check** | `instagram:lookup` |
 | **Pinterest products** | `pinterest:products`, `pinterest:validate` |
 | **Tags** | `tags:list`, `tags:create`, `tags:update`, `tags:delete`, `tags:apply` |
 | **Analytics** | `analytics:post`, `analytics:posts`, `analytics:refresh`, `analytics:overview`, `analytics:accounts`, `analytics:best-times`, `analytics:tags` |
