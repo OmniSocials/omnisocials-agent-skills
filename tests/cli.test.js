@@ -682,7 +682,7 @@ describe("CLI basics", () => {
   it("help lists the discord channel and flags", async () => {
     const { stdout, exitCode } = await run(["--help"]);
     expect(exitCode).toBe(0);
-    expect(stdout).toContain("OmniSocials CLI v1.51.0");
+    expect(stdout).toContain("OmniSocials CLI v1.52.0");
     expect(stdout).toContain("discord (a channel, posted through its webhook)");
     expect(stdout).toContain("--discord-button");
     expect(stdout).toContain("--discord-poll-json");
@@ -5587,6 +5587,23 @@ describe("Post tags (mock API)", () => {
         const withValue = await run(["analytics:overview", "--no-outside-posts", "yes", ...auth(baseUrl)]);
         expect(withValue.exitCode).not.toBe(0);
         expect(withValue.stderr).toContain("--no-outside-posts takes no value");
+        expect(calls).toHaveLength(1);
+      }
+    );
+  });
+
+  it("analytics:overview --exclude-channels goes to the API and the output names the channels left out", async () => {
+    await withMockServer(
+      () => ({ json: { ...overviewAnswer(), data: { ...overviewAnswer().data, excluded_channels: ["x", "tiktok"] } } }),
+      async (baseUrl, calls) => {
+        const ok = await run(["analytics:overview", "--exclude-channels", "x,tiktok", ...auth(baseUrl)]);
+        expect(ok.exitCode).toBe(0);
+        expect(calls[0].query.get("exclude_channels")).toBe("x,tiktok");
+        expect(ok.stdout).toContain("Left out of every number: x, tiktok");
+
+        const empty = await run(["analytics:overview", "--exclude-channels", ...auth(baseUrl)]);
+        expect(empty.exitCode).not.toBe(0);
+        expect(empty.stderr).toContain("--exclude-channels needs a value");
         expect(calls).toHaveLength(1);
       }
     );

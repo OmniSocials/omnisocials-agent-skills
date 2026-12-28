@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "omnisocials",
-  "version": "1.51.0",
+  "version": "1.52.0",
   "description": "Learn a brand voice, plan a calendar, repurpose content, review performance and write launch campaigns from supplied material. Connect OmniSocials for analytics, scheduling and publishing across 13 platforms.",
   "author": {
     "name": "OmniSocials",

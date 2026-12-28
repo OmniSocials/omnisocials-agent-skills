@@ -103,7 +103,7 @@ Ask your AI agent things like:
 - **Per-platform media**: Different images/videos for different platforms in the same post
 - **Image fit per channel** (unreleased): a feed image outside what a channel shows uncropped is cropped or kept per channel (`--media-fit instagram=keep,pinterest=crop`); `media:check` shows how each channel would show it first
 - **Alt text**: Per-media accessibility descriptions, delivered to Mastodon, Bluesky, X, Pinterest, Instagram (images) and LinkedIn (images)
-- **Analytics**: Post-level, bulk, the workspace overview (the numbers of the Analytics page against the period before, with followers and the top posts; `--timezone`, `--no-outside-posts`), account-level metrics, and best posting times
+- **Analytics**: Post-level, bulk, the workspace overview (the numbers of the Analytics page against the period before, with followers and the top posts; `--timezone`, `--no-outside-posts`, `--exclude-channels`), account-level metrics, and best posting times
 - **Post tags**: label posts by hook or format (`--tags`, `tags:apply` for older posts in bulk) and compare the tags against your normal, fair across channels (`analytics:tags`)
 - **Social inbox**: Read and reply to DMs, comments, and mentions
 - **Saved texts**: first comments and DMs saved under a name (the Saved menu in the app), to copy into a post, an automation or an inbox reply (`saved-texts:*`)

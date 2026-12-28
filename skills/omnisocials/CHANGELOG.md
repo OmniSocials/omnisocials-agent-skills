@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.52.0 (2026-12-28)
+
+Needs the API of 2026-12-28 (`exclude_channels` on `GET /analytics/overview`). Release only after it is live on main.
+
+### Added
+- **`analytics:overview --exclude-channels <name,...>` leaves channels out of every number**: posts, impressions, engagements, followers, the period before and the top posts. `--exclude-channels x` gives the numbers without X. The output names the channels left out.
+
 ## 1.51.0 (2026-12-28)
 
 Needs the API of 2026-12-28 (`GET /instagram/lookup`). Release only after it is live on main.

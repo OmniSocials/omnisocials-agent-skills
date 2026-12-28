@@ -8,7 +8,7 @@ const readline = require("node:readline");
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const VERSION = "1.51.0";
+const VERSION = "1.52.0";
 const DEFAULT_BASE_URL = "https://api.omnisocials.com/v1";
 // Channel identifiers accepted by --channels. "linkedin" is a personal profile;
 // "linkedin_page" is a company page (both can be connected to one workspace and
@@ -5140,6 +5140,10 @@ async function cmdAnalyticsOverview(config, flags) {
     }
     query.include_outside_posts = "false";
   }
+  // The API checks the names and lists the valid ones when one is unknown.
+  if (flags["exclude-channels"] !== undefined) {
+    query.exclude_channels = requireValue("--exclude-channels", flags["exclude-channels"]);
+  }
 
   const result = await apiRequest(config, "GET", "/analytics/overview", undefined, query);
 
@@ -5155,6 +5159,9 @@ async function cmdAnalyticsOverview(config, flags) {
     const periodLine = range && range !== label ? `${range}${OVERVIEW_PERIODS.includes(label) ? ` (${label})` : ""}` : label;
     console.log(`Period: ${periodLine}${d.timezone ? `, days in ${d.timezone}` : ""}`);
     if (tag) console.log(`Tag: ${tag.split(",").join(", ")} (posts with any of these tags)`);
+    if (Array.isArray(d.excluded_channels) && d.excluded_channels.length) {
+      console.log(`Left out of every number: ${d.excluded_channels.join(", ")}`);
+    }
 
     const t = d.totals;
     const prev = d.previous_period && d.previous_period.totals;
@@ -6300,7 +6307,7 @@ ANALYTICS
   analytics:post <id>            Get post analytics: the post page's numbers, the change since the last check, the checks
   analytics:posts <id,id,...>    Get analytics for up to 100 posts in one call (bulk)
   analytics:refresh <id>         Update now: check the X numbers of a published post now; half a credit a tweet (1 with a video or GIF), free when read today (UTC), max 5 a post a day
-  analytics:overview             The numbers of the Analytics page: the posts published in the period against the period before, followers, top platform, the top 5 posts [--period 7d|30d|90d (default 30d: today and the 29 days before) --start-date --end-date (at most 731 days) --timezone <IANA name> (default: your OmniSocials setting, else UTC) --no-outside-posts (count only posts made in OmniSocials) --tag "<name or id,...>" (only posts with any of these tags; leaves outside posts out)]
+  analytics:overview             The numbers of the Analytics page: the posts published in the period against the period before, followers, top platform, the top 5 posts [--period 7d|30d|90d (default 30d: today and the 29 days before) --start-date --end-date (at most 731 days) --timezone <IANA name> (default: your OmniSocials setting, else UTC) --no-outside-posts (count only posts made in OmniSocials) --exclude-channels <name,...> (leave channels out of every number, followers too) --tag "<name or id,...>" (only posts with any of these tags; leaves outside posts out)]
   analytics:accounts             Account analytics [--platform --date]
   analytics:best-times           Recommended posting slots [--platform (required) --timezone]
   analytics:tags                 Compare tags: per tag the posts, median impressions, engagement rate and how it did vs your normal (each post against its own channel's median) [--start-date --end-date (default last 90 days) --platform --min-posts <1-50> (default 5)]
