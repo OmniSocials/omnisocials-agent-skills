@@ -8,7 +8,7 @@ const readline = require("node:readline");
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const VERSION = "1.52.0";
+const VERSION = "1.53.0";
 const DEFAULT_BASE_URL = "https://api.omnisocials.com/v1";
 // Channel identifiers accepted by --channels. "linkedin" is a personal profile;
 // "linkedin_page" is a company page (both can be connected to one workspace and
@@ -6176,6 +6176,130 @@ async function cmdFeatureGet(config, flags, positional) {
   });
 }
 
+// ─── Bug reports ────────────────────────────────────────────────────────────
+
+const BUG_TEXT_MIN = 10;
+const BUG_TEXT_MAX = 1000;
+const BUG_REPORT_USAGE =
+  'Usage: omnisocials bug:report --tried "What the user wanted to do" --happened "What went wrong, with the error text" [--expected "<text>"] [--title "<short name>"] [--platform <id>] [--area <area>] [--tool <command>] [--error-code <code>] [--post-id <id>]';
+
+async function cmdBugReport(config, flags) {
+  if (flags.tried === undefined || flags.happened === undefined) exitWithError(BUG_REPORT_USAGE);
+  const text = (flag, min, max) => {
+    const value = requireValue(`--${flag}`, flags[flag]);
+    if (value.length < min || value.length > max) {
+      exitWithError(`--${flag} must be ${min > 1 ? `${min} to ${max}` : `at most ${max}`} characters (got ${value.length})`);
+    }
+    return value;
+  };
+  // source "cli": the team sees where the report came from.
+  const body = {
+    tried: text("tried", BUG_TEXT_MIN, BUG_TEXT_MAX),
+    happened: text("happened", BUG_TEXT_MIN, BUG_TEXT_MAX),
+    source: "cli",
+  };
+  if (flags.expected !== undefined) body.expected = text("expected", 1, BUG_TEXT_MAX);
+  if (flags.title !== undefined) body.title = text("title", 1, 120);
+  if (flags.platform !== undefined) body.platform = pickOneOf("--platform", flags.platform, LIMIT_PLATFORMS);
+  if (flags.area !== undefined) body.area = pickOneOf("--area", flags.area, LIMIT_AREAS);
+  if (flags.tool !== undefined) body.tool = text("tool", 1, 80);
+  if (flags["error-code"] !== undefined) body.error_code = text("error-code", 1, 80);
+  if (flags["post-id"] !== undefined) body.post_id = requireValue("--post-id", flags["post-id"]);
+
+  const result = await apiRequest(config, "POST", "/bug-reports", body);
+  if (result.error && !flags.json) {
+    console.error(`Error [${result.error.code}]: ${result.error.message}`);
+    console.error(
+      result.error.code === "too_many_reports"
+        ? "Nothing was sent. Do not send it again right away: the limit is 10 reports an hour."
+        : "Nothing was sent."
+    );
+    process.exit(1);
+  }
+
+  handleResult(result, flags, (r) => {
+    if (!r) {
+      console.log("The report was sent, but the API returned no details. List it with bug:list.");
+      return;
+    }
+    if (result.outcome === "already_reported") {
+      console.log(`You already reported this: ${featureRef(r)}, status ${featureStatus(r.status)}.`);
+      console.log("Nothing new was sent.");
+    } else {
+      console.log(`Bug report sent to the OmniSocials team: ${featureRef(r)}.`);
+      console.log("Your failed API calls of the last hour in this workspace went with it.");
+      console.log("You see it in OmniSocials (Settings, Report a bug).");
+    }
+    console.log(`Read it with: bug:get ${r.id}`);
+  });
+}
+
+async function cmdBugList(config, flags) {
+  const result = await apiRequest(config, "GET", "/bug-reports");
+  handleResult(result, flags, (data) => {
+    const list = Array.isArray(data) ? data : [];
+    if (!list.length) {
+      console.log("You have sent no bug reports yet.");
+      return;
+    }
+    console.log(`Bug reports (${list.length}, newest first)`);
+    console.log("─".repeat(40));
+    printTable(
+      ["ID", "Title", "Status", "Sent", "Team answer"],
+      list.map((r) => [
+        String(r.id),
+        truncate(r.title, 40),
+        featureStatus(r.status),
+        String(r.created_at || "").slice(0, 10) || "-",
+        truncate(featureTeamAnswer(r), 60) || "-",
+      ]),
+      new Set([0])
+    );
+    console.log("");
+    console.log("Read one with its replies: bug:get <id>");
+  });
+}
+
+async function cmdBugGet(config, flags, positional) {
+  const raw = flags.id !== undefined ? flags.id : positional[0];
+  if (raw === undefined || raw === true) exitWithError("Usage: omnisocials bug:get <id>");
+  const id = Number(raw);
+  if (!Number.isInteger(id) || id <= 0) {
+    exitWithError(`bug:get needs a report id: a whole number from bug:list (got "${raw}")`);
+  }
+
+  const result = await apiRequest(config, "GET", `/bug-reports/${id}`);
+  if (result.error && result.error.code === "not_found" && !flags.json) {
+    console.error(`Error [${result.error.code}]: ${result.error.message}`);
+    console.error("List your reports with bug:list.");
+    process.exit(1);
+  }
+  handleResult(result, flags, (r) => {
+    console.log(`Bug report #${r.id}`);
+    console.log("─".repeat(40));
+    console.log(`Title: ${r.title}`);
+    console.log(`Status: ${featureStatus(r.status)}`);
+    console.log(
+      `Sent: ${r.created_at || "-"}${r.source ? ` from ${FEATURE_SOURCE_LABELS[r.source] || r.source}` : ""}`
+    );
+    if (r.updated_at) console.log(`Updated: ${r.updated_at}`);
+    if (r.platform) console.log(`Platform: ${platformLabel(r.platform)}`);
+    if (r.area) console.log(`Area: ${r.area}`);
+    console.log("");
+    console.log("Report:");
+    console.log(`  ${String(r.description || "").replace(/\n/g, "\n  ")}`);
+    console.log("");
+    const replies = Array.isArray(r.team_replies) ? r.team_replies : [];
+    if (!replies.length) {
+      console.log("Team replies: none yet");
+      return;
+    }
+    console.log(`Team replies (${replies.length}, oldest first)`);
+    const sorted = [...replies].sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")));
+    for (const reply of sorted) console.log(`  ${reply.created_at || "-"}  ${reply.message}`);
+  });
+}
+
 // ─── Help ───────────────────────────────────────────────────────────────────
 
 function showHelp() {
@@ -6338,6 +6462,11 @@ LIMITS & FEATURE REQUESTS (what OmniSocials cannot do, and asking the team for i
   feature:request                Send a feature request to the OmniSocials team, only after the user agreed [--summary "<what and why>" (required, ${FEATURE_SUMMARY_MIN}-${FEATURE_SUMMARY_MAX} chars, no personal data of others) --title "<max ${FEATURE_TITLE_MAX} chars>" --platform <id> --area <area> --limit-id <ID from limits>]; a platform rule is refused and nothing is sent; max 10 an hour
   feature:list                   Your feature requests, newest first: id, title, status, date sent, the team's answer
   feature:get <id>               One feature request: summary, status, votes and the team's replies
+
+BUG REPORTS (tell the team that something which should work does not; no scope needed)
+  bug:report                     Report a bug to the OmniSocials team, only after the user agreed [--tried "<what the user wanted to do>" --happened "<what went wrong>" (both required, ${BUG_TEXT_MIN}-${BUG_TEXT_MAX} chars, no personal data of others) --expected "<text>" --title "<max 120 chars>" --platform <id> --area <area> --tool <command> --error-code <code> --post-id <id>]; your failed API calls of the last hour go with it; max 10 an hour
+  bug:list                       Your bug reports, newest first: id, title, status, date sent, the team's answer
+  bug:get <id>                   One bug report: its text, status and the team's replies
 
 GLOBAL FLAGS
   --json                         Output raw JSON
@@ -6502,6 +6631,7 @@ EXAMPLES
   omnisocials limits --platform youtube
   omnisocials feature:request --summary "Publish long YouTube videos, not only Shorts, so the whole channel runs from OmniSocials." --platform youtube --limit-id youtube.long_videos
   omnisocials feature:list
+  omnisocials bug:report --tried "Publish a carousel of 5 pictures to Instagram." --happened "The post failed with media_error after 2 minutes." --platform instagram
   omnisocials media:upload-base64 --file ./photo.jpg --name "summer-promo"
 
 Learn more: https://docs.omnisocials.com`);
@@ -6594,6 +6724,9 @@ const COMMANDS = {
   "feature:request": { handler: cmdFeatureRequest },
   "feature:list": { handler: cmdFeatureList },
   "feature:get": { handler: cmdFeatureGet },
+  "bug:report": { handler: cmdBugReport },
+  "bug:list": { handler: cmdBugList },
+  "bug:get": { handler: cmdBugGet },
 };
 
 // ─── Main ───────────────────────────────────────────────────────────────────

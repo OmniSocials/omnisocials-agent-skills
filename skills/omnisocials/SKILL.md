@@ -72,6 +72,14 @@ When the user asks for something no command does, do not guess why.
 5. A platform rule ("The platform does not allow it") or a choice OmniSocials made on purpose cannot change through a request. Do not offer a request for those. If you send one anyway, the API answers `409 not_requestable` and stores nothing: tell the user the reason and what to do instead.
 6. Relay the outcome: a new request, a vote added to an open request of the user's organisation, or a request the user already sent. The user sees it in OmniSocials (Settings, Request a feature) and gets an email when its status changes. `feature:list` and `feature:get <id>` show the status and the team's answer.
 
+## When something that should work fails
+
+1. First read the error. An error with a clear reason (`validation_error`, a missing scope, an account that needs a reconnect) is not a bug: do what the message says.
+2. When a command keeps failing without a clear reason (`internal_error`), or the result is wrong, offer to report it: "Shall I report this to the OmniSocials team?" Never publish or send something a second time only to test it: it can go out twice.
+3. Send it only after the user says yes: `bug:report --tried "<what the user wanted to do>" --happened "<what went wrong, with the error text>"` (add `--platform`, `--error-code` and `--post-id` when you know them). Write the texts yourself. Never paste the conversation, a key, or other people's names, emails or messages.
+4. OmniSocials adds the user's own failed API calls of the last hour in this workspace. Do not collect them.
+5. The user sees the report in OmniSocials (Settings, Report a bug). `bug:list` and `bug:get <id>` show the status and the team's replies. No email goes out when the status changes, so do not promise one.
+
 ## Common Actions
 
 | User says... | Action |
@@ -144,6 +152,8 @@ When the user asks for something no command does, do not guess why.
 | "Can OmniSocials do X?" / the user asks for something no command does | `limits --platform <id>` (or `--area`), then tell the user what is not possible, why, and what to do instead. See "When OmniSocials cannot do something" |
 | "Ask OmniSocials to build this" / "I want this feature" | After the user agreed: `feature:request --summary "<what and why>" --limit-id <ID from limits>` (`--platform` when it is about one). A platform rule is refused (`409 not_requestable`) and nothing is sent |
 | "What happened to my feature request?" | `feature:list` (status and the team's answer per request), then `feature:get <id>` for the summary and every team reply |
+| "This is broken" / "Report this bug" | After the user agreed: `bug:report --tried "<what they wanted to do>" --happened "<what went wrong>"`. See "When something that should work fails" |
+| "What happened to my bug report?" | `bug:list` (status and the team's answer per report), then `bug:get <id>` |
 
 ## Workflow
 
@@ -407,6 +417,16 @@ What OmniSocials cannot do, and asking the OmniSocials team for it. No scope nee
 | `feature:request` | Send a feature request for the user, only after the user agreed. Flags: `--summary` (required, 10 to 1000 characters: what the user wants to do and why, written by you, no conversation and no personal data of others), `--title` (up to 120 characters; made from the summary when left out), `--platform`, `--area`, `--limit-id <ID from limits>`. Prints the outcome: a new request, the user's vote added to the organisation's open request, or a request the user already sent. A platform rule or a choice OmniSocials made on purpose answers `409 not_requestable`: nothing is sent. At most 10 requests an hour |
 | `feature:list` | The user's own feature requests, newest first (up to 50): id, title, status (Open, In progress, Done, Declined), the date sent and the team's answer (the newest team reply when there is no answer) |
 | `feature:get <id>` | One feature request: status, votes, where it was sent from, the summary, the team's answer and every team reply, oldest first |
+
+### Bug reports
+
+Tell the OmniSocials team that something which should work does not. No scope needed. See "When something that should work fails" for when to use them.
+
+| Command | Description |
+|---|---|
+| `bug:report` | Report a bug for the user, only after the user agreed. Flags: `--tried` and `--happened` (required, 10 to 1000 characters each, written by you, no conversation and no personal data of others), `--expected`, `--title` (up to 120 characters; made from `--happened` when left out), `--platform`, `--area`, `--tool` (the command that failed), `--error-code`, `--post-id` (a post of this workspace). Prints the outcome: a new report, or one the user sent in the last day. At most 10 reports an hour |
+| `bug:list` | The user's own bug reports, newest first (up to 50): id, title, status (Open, In progress, Done, Declined), the date sent and the newest team reply |
+| `bug:get <id>` | One bug report: status, where it was sent from, its text with the failed API calls, and every team reply, oldest first |
 
 ### Global Flags
 
@@ -1082,6 +1102,9 @@ Prints `Rejected by: Jordan on step 2`, `Reason: ...`, every step with its appro
 | `unknown_limit` | `--limit-id` is not an entry of `limits` | Run `limits` for the ids, or leave out `--limit-id` |
 | `invalid_summary` / `invalid_title` | The summary is not 10 to 1000 characters, or the title is over 120 | Write a summary of one or two sentences |
 | `too_many_requests` | More than 10 feature requests in an hour | Wait. Do not send it again right away |
+| `too_many_reports` | More than 10 bug reports in an hour | Wait. Do not send it again right away |
+| `invalid_tried` / `invalid_happened` | The text is not 10 to 1000 characters | Write one or two sentences |
+| `unknown_post` | `--post-id` of `bug:report` is not a post of this workspace | Leave it out when you are not sure |
 | `insufficient_scope` on `accounts:x-statistics` / `credits:get` | The key lacks the opt-in `accounts:write` / `credits:read` scope | The user creates a new key with "Credits and X statistics" switched on (Settings > API); the person who creates it needs billing rights |
 | `insufficient_permission` / `forbidden` on `accounts:x-statistics` / `credits:get` | The person who created the key has no billing rights (manage_billing) | An owner or admin makes the change, or creates the key |
 | `not_supported` | `accounts:x-statistics` on an account that is not X | Use the X account id (ends in `_x`) from `accounts:list` |
@@ -1124,6 +1147,7 @@ The API allows 100 requests per minute per API key. Response headers include:
 - **Manual posts**: for a format or a network OmniSocials does not publish, plan a manual post (`notes:create --manual`) instead of saying it cannot be done; OmniSocials never publishes it, and `notes:list --state due` shows what still waits
 - **X statistics cost credits**: `credits:get` shows the estimate per X account; change it with `accounts:x-statistics` only after the user agreed, and run `analytics:refresh` only when the user asks for fresh X numbers
 - **Not possible?** Run `limits --platform <id>` before you tell the user something cannot be done; offer `feature:request` only when the user still wants it, and send it after they agree
+- **Something keeps failing?** Offer `bug:report`, and send it only after the user agrees. Never publish a post again only to test it
 - **Scheduling**: Use ISO 8601 format for dates (e.g., `2026-04-10T14:00:00Z`)
 - **Media upload**: Supports JPEG, PNG, GIF, WebP images, MP4, MOV, AVI videos and PDFs (100 MB per upload; up to 1 GB from a public URL with `media:upload`)
 - **Draft first**: When unsure, create as draft (no `--schedule`), review, then publish with `posts:publish`. To propose a time without publishing, use `--schedule` with `--draft` (a planned draft) and let the user confirm with `posts:update <id> --no-draft`

@@ -94,6 +94,7 @@ Ask your AI agent things like:
 | **Inbox** | `inbox:list`, `inbox:next`, `inbox:messages`, `inbox:read`, `inbox:reply`, `inbox:hide`, `inbox:like`, `inbox:delete` |
 | **Webhooks** | `webhooks:list`, `webhooks:create`, `webhooks:get`, `webhooks:update`, `webhooks:delete`, `webhooks:rotate-secret` |
 | **Limits & feature requests** | `limits`, `feature:request`, `feature:list`, `feature:get` |
+| **Bug reports** | `bug:report`, `bug:list`, `bug:get` |
 
 ## Features
 
@@ -113,6 +114,7 @@ Ask your AI agent things like:
 - **X statistics on credits**: read the credit balance and each X account's estimate (`credits:get`), choose how often an X account's posts are checked and its followers counted (`accounts:x-statistics`), and check one X post now (`analytics:refresh`)
 - **Webhooks**: Get notified when posts are scheduled, published, fail, or are approved or rejected in an approval workflow, and when X statistics pause because credits ran out
 - **Limits and feature requests**: see what OmniSocials cannot do, why, and what to do instead (`limits`), ask the OmniSocials team for it (`feature:request`), and follow the answer (`feature:list`, `feature:get`)
+- **Bug reports**: tell the OmniSocials team that something fails (`bug:report`), with your failed API calls of the last hour, and follow the answer (`bug:list`, `bug:get`)
 - **Zero dependencies**: Uses Node.js 18+ built-in fetch
 
 ## Alternative: MCP Server

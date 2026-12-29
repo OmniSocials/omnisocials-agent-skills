@@ -682,7 +682,7 @@ describe("CLI basics", () => {
   it("help lists the discord channel and flags", async () => {
     const { stdout, exitCode } = await run(["--help"]);
     expect(exitCode).toBe(0);
-    expect(stdout).toContain("OmniSocials CLI v1.52.0");
+    expect(stdout).toContain("OmniSocials CLI v1.53.0");
     expect(stdout).toContain("discord (a channel, posted through its webhook)");
     expect(stdout).toContain("--discord-button");
     expect(stdout).toContain("--discord-poll-json");
@@ -5699,6 +5699,119 @@ describe("Post tags (mock API)", () => {
         const { exitCode } = await run(["hashtag-sets:create", "--name", "Gym", "--tags", "#gym #fit", "--tags", "#lift", ...auth(baseUrl)]);
         expect(exitCode).toBe(0);
         expect(calls[0].body).toEqual({ name: "Gym", hashtags: "#gym #fit #lift" });
+      }
+    );
+  });
+});
+
+describe("Bug reports (mock API)", () => {
+  const auth = (baseUrl) => ["--api-key", MOCK_KEY, "--base-url", baseUrl];
+  const report = {
+    id: 91,
+    title: "The post failed",
+    description: "What I tried: Publish a carousel.\n\nWhat happened: The post failed.",
+    status: "open",
+    team_replies: [],
+    platform: "instagram",
+    area: "posts",
+    source: "cli",
+    created_at: "2026-12-29T09:00:00.000Z",
+    updated_at: "2026-12-29T09:00:00.000Z",
+  };
+  const texts = ["--tried", "Publish a carousel of 5 pictures.", "--happened", "The post failed with media_error."];
+
+  it("--help lists the bug commands", async () => {
+    const { stdout } = await run(["--help"]);
+    for (const cmd of ["BUG REPORTS", "bug:report ", "bug:list ", "bug:get <id>"]) expect(stdout).toContain(cmd);
+  });
+
+  it("bug:report sends source cli with every flag, and prints each outcome in words", async () => {
+    const answers = [
+      { status: 201, json: { outcome: "created", data: report } },
+      { status: 200, json: { outcome: "already_reported", data: report } },
+    ];
+    await withMockServer(
+      () => answers.shift(),
+      async (baseUrl, calls) => {
+        const created = await run([
+          "bug:report", ...texts, "--expected", "One post.", "--title", "Carousel fails", "--platform", "instagram",
+          "--area", "posts", "--tool", "posts:create", "--error-code", "media_error", "--post-id", "812", ...auth(baseUrl),
+        ]);
+        expect(created.exitCode).toBe(0);
+        expect(calls[0].method).toBe("POST");
+        expect(calls[0].path).toBe("/bug-reports");
+        expect(calls[0].body).toEqual({
+          tried: "Publish a carousel of 5 pictures.",
+          happened: "The post failed with media_error.",
+          source: "cli",
+          expected: "One post.",
+          title: "Carousel fails",
+          platform: "instagram",
+          area: "posts",
+          tool: "posts:create",
+          error_code: "media_error",
+          post_id: "812",
+        });
+        expect(created.stdout).toContain('Bug report sent to the OmniSocials team: #91 "The post failed".');
+        expect(created.stdout).toContain("bug:get 91");
+        expect(created.stdout).not.toMatch(/email/i);
+
+        const again = await run(["bug:report", ...texts, ...auth(baseUrl)]);
+        expect(again.exitCode).toBe(0);
+        expect(again.stdout).toContain("You already reported this");
+        expect(again.stdout).toContain("Nothing new was sent.");
+      }
+    );
+  });
+
+  it("bug:report checks the texts, the platform and the area before calling the API", async () => {
+    await withMockServer(
+      () => ({ json: { data: report } }),
+      async (baseUrl, calls) => {
+        const none = await run(["bug:report", "--tried", "Publish a carousel.", ...auth(baseUrl)]);
+        expect(none.stderr).toContain("Usage: omnisocials bug:report --tried");
+        const short = await run(["bug:report", "--tried", "Publish a carousel.", "--happened", "failed", ...auth(baseUrl)]);
+        expect(short.stderr).toContain("--happened must be 10 to 1000 characters (got 6)");
+        const title = await run(["bug:report", ...texts, "--title", "t".repeat(121), ...auth(baseUrl)]);
+        expect(title.stderr).toContain("--title must be at most 120 characters (got 121)");
+        const area = await run(["bug:report", ...texts, "--area", "billing", ...auth(baseUrl)]);
+        expect(area.exitCode).not.toBe(0);
+        expect(calls).toHaveLength(0);
+      }
+    );
+  });
+
+  it("bug:report says that nothing was sent on 429 too_many_reports", async () => {
+    await withMockServer(
+      () => ({ status: 429, json: { error: { code: "too_many_reports", message: "At most 10 bug reports an hour per person." } } }),
+      async (baseUrl) => {
+        const { stderr, exitCode } = await run(["bug:report", ...texts, ...auth(baseUrl)]);
+        expect(exitCode).not.toBe(0);
+        expect(stderr).toContain("Error [too_many_reports]");
+        expect(stderr).toContain("Nothing was sent.");
+      }
+    );
+  });
+
+  it("bug:list and bug:get print the reports with the team's replies", async () => {
+    const answered = { ...report, status: "completed", team_replies: [{ message: "Fixed today.", created_at: "2026-12-30T09:00:00.000Z" }] };
+    await withMockServer(
+      (req) =>
+        req.url === "/bug-reports"
+          ? { json: { data: [answered] } }
+          : req.url === "/bug-reports/91"
+            ? { json: { data: answered } }
+            : { status: 404, json: { error: { code: "not_found", message: "Bug report not found." } } },
+      async (baseUrl) => {
+        const list = await run(["bug:list", ...auth(baseUrl)]);
+        expect(list.stdout).toContain("Bug reports (1, newest first)");
+        expect(list.stdout).toMatch(/91 .*The post failed .*Done .*2026-12-29 .*Fixed today\./);
+        const one = await run(["bug:get", "91", ...auth(baseUrl)]);
+        expect(one.stdout).toContain("  What happened: The post failed.");
+        expect(one.stdout).toContain("2026-12-30T09:00:00.000Z  Fixed today.");
+        expect((await run(["bug:get", "abc", ...auth(baseUrl)])).stderr).toContain("bug:get needs a report id");
+        const missing = await run(["bug:get", "999", ...auth(baseUrl)]);
+        expect(missing.stderr).toContain("List your reports with bug:list.");
       }
     );
   });

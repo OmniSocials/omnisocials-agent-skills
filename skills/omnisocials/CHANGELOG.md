@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.53.0 (2026-12-29)
+
+Needs the API of 2026-12-29 (`/bug-reports`). Release only after it is live on main.
+
+### Added
+- **`bug:report`, `bug:list` and `bug:get <id>`**: tell the OmniSocials team that something which should work does not, after the user agreed. `--tried` and `--happened` are required; OmniSocials adds the user's own failed API calls of the last hour. At most 10 reports an hour. SKILL.md says when to offer it.
+
 ## 1.52.0 (2026-12-28)
 
 Needs the API of 2026-12-28 (`exclude_channels` on `GET /analytics/overview`). Release only after it is live on main.
